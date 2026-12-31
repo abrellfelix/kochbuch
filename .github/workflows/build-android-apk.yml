@@ -39,18 +39,29 @@ jobs:
       - name: Sync Capacitor Android project
         run: npx cap sync android
 
-      - name: Build installable Android APK
+      - name: Decode permanent Android signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "${RUNNER_TEMP}/kochbuch-release.jks"
+
+      - name: Build signed Release Android APK
         working-directory: android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/kochbuch-release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleRelease --no-daemon
 
       - name: Read app version and prepare APK asset
         id: pkg
         run: |
           VERSION=$(node -p "require('./package.json').version")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          cp android/app/build/outputs/apk/debug/app-debug.apk "Kochbuch-v${VERSION}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "Kochbuch-v${VERSION}.apk"
           ls -lh "Kochbuch-v${VERSION}.apk"
 
       - name: Upload APK artifact
@@ -70,12 +81,12 @@ jobs:
             gh release upload "$TAG" "$APK" --clobber
           else
             gh release create "$TAG" "$APK" \
-              --title "Kochbuch ${TAG} (Android APK)" \
-              --notes "Installierbare Android-Version von **Kochbuch ${TAG}**:
-          - **Standard-KI-Modell aktualisiert:** \`gemini-3.5-flash-lite\` (kostenloser Tarif) inkl. Schnellauswahl & automatischer Modell-Erkennung
-          - **Google Drive ohne Schlüssel & 100 % kostenlos:** 1-Klick-Sichern & Abgleichen direkt über dein Google Drive
-          - **Android-Anzeige optimiert:** Kopfzeile überlappt nicht mehr mit Uhrzeit & Akkustand (Android 15/16 Edge-to-Edge Fix)
+              --title "Kochbuch ${TAG} (Android APK – feste Signatur)" \
+              --notes "Installierbare, fest signierte Android-Version von **Kochbuch ${TAG}**:
+          - **Ab jetzt direkte In-Place-Updates:** Fest mit eigenem Release-Keystore signiert – alle zukünftigen Updates lassen sich einfach direkt über die bestehende App installieren, ohne vorheriges Deinstallieren! *(Nur beim einmaligen Wechsel von v1.0.1 auf v1.0.2 bitte vorher kurz in Google Drive sichern und v1.0.1 ersetzen.)*
+          - **Intelligentes Titelbild beim Screenshot-Import:** Erkennt automatisch, ob im Screenshot ein echtes Gericht-/Kuchenfoto steckt, schneidet gezielt nur das Foto aus (oder lässt reine Text-Screenshots als Titelbild weg) – plus manueller **Bildausschnitt-Editor**!
+          - **Rezepte leicht löschen:** Prominenter Löschen-Button direkt oben in der Rezeptansicht und im Bearbeiten-Dialog mit sicherer Bestätigung.
 
-          ### Update / Installation auf Android
-          Einfach **${APK}** herunterladen, antippen und **Aktualisieren / Installieren** wählen (alle gespeicherten Rezepte bleiben erhalten)."
+          ### Installation auf Android
+          **${APK}** herunterladen, antippen und **Installieren / Aktualisieren** wählen."
           fi

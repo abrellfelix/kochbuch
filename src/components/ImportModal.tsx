@@ -17,7 +17,11 @@ import {
   isAiConfigured,
   PROVIDER_LABELS,
 } from '../utils/aiAssistant';
-import { importRecipeFromImage, type OcrProgress } from '../utils/ocrImporter';
+import {
+  importRecipeFromImage,
+  type CoverImageMode,
+  type OcrProgress,
+} from '../utils/ocrImporter';
 import { createId, parseRawRecipeText } from '../utils/recipeParser';
 import { importRecipeFromUrl } from '../utils/urlImporter';
 
@@ -54,7 +58,7 @@ export function ImportModal({
   const [activeTab, setActiveTab] = useState<ImportTab>('link');
   const [urlInput, setUrlInput] = useState('');
   const [rawTextInput, setRawTextInput] = useState('');
-  const [useImageAsCover, setUseImageAsCover] = useState(true);
+  const [coverMode, setCoverMode] = useState<CoverImageMode>('auto');
   const [imageSourceKind, setImageSourceKind] = useState<'screenshot' | 'foto'>('screenshot');
 
   const [isLoading, setIsLoading] = useState(false);
@@ -90,7 +94,7 @@ export function ImportModal({
         file,
         kind,
         settings,
-        useImageAsCover,
+        coverMode,
         (p) => setOcrProgress(p)
       );
       onDraftReady(draft);
@@ -319,14 +323,39 @@ export function ImportModal({
                 />
               </label>
 
-              <label className="toggle-label">
-                <input
-                  type="checkbox"
-                  checked={useImageAsCover}
-                  onChange={(e) => setUseImageAsCover(e.target.checked)}
-                />
-                Hochgeladenes Bild auch als Titelbild verwenden (Original-Scan bleibt immer abrufbar)
-              </label>
+              <div className="field">
+                <span className="field-label">Titelbild automatisch erstellen</span>
+                <div className="segmented" style={{ width: '100%', display: 'grid', gridTemplateColumns: '1.3fr 1fr 0.85fr' }}>
+                  <button
+                    type="button"
+                    className={coverMode === 'auto' ? 'active' : ''}
+                    onClick={() => setCoverMode('auto')}
+                  >
+                    Smart (nur Foto)
+                  </button>
+                  <button
+                    type="button"
+                    className={coverMode === 'full' ? 'active' : ''}
+                    onClick={() => setCoverMode('full')}
+                  >
+                    Ganzes Bild
+                  </button>
+                  <button
+                    type="button"
+                    className={coverMode === 'none' ? 'active' : ''}
+                    onClick={() => setCoverMode('none')}
+                  >
+                    Keins
+                  </button>
+                </div>
+                <span className="settings-desc">
+                  {coverMode === 'auto'
+                    ? 'Prüft automatisch, ob im Screenshot ein echtes Gericht-/Kuchenfoto ist und schneidet nur dieses aus. Reine Text-Screenshots bleiben sauber ohne Titelbild (Original-Scan bleibt immer abrufbar).'
+                    : coverMode === 'full'
+                      ? 'Verwendet das komplette hochgeladene Foto als Titelbild (z. B. wenn du direkt ein Foto vom Gericht machst).'
+                      : 'Kein Titelbild setzen – der Original-Scan bleibt trotzdem am Rezept abrufbar.'}
+                </span>
+              </div>
 
               {ocrProgress && (
                 <div className="progress-box">

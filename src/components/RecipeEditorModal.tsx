@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Camera, Plus, Save, Trash2, X } from 'lucide-react';
+import { Camera, Crop, Plus, Save, Trash2, X } from 'lucide-react';
 import {
   COMMON_TAGS,
   DEFAULT_CLUSTERS,
@@ -9,12 +9,14 @@ import {
   type RecipeMode,
 } from '../types/recipe';
 import { compressImageFile, createId } from '../utils/recipeParser';
+import { CoverCropModal } from './CoverCropModal';
 
 interface RecipeEditorModalProps {
   initialDraft: RecipeDraft;
   isEditingExisting: boolean;
   availableClusters: string[];
   onSave: (draft: RecipeDraft, customClusterAdded?: string) => void;
+  onDelete?: (id: string) => void;
   onClose: () => void;
 }
 
@@ -23,8 +25,11 @@ export function RecipeEditorModal({
   isEditingExisting,
   availableClusters,
   onSave,
+  onDelete,
   onClose,
 }: RecipeEditorModalProps) {
+  const [showCropper, setShowCropper] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [title, setTitle] = useState(initialDraft.title || '');
   const [subtitle, setSubtitle] = useState(initialDraft.subtitle || '');
   const [mode, setMode] = useState<RecipeMode>(initialDraft.mode || 'kochen');
@@ -158,7 +163,7 @@ export function RecipeEditorModal({
           {/* Cover Photo */}
           <div className="field">
             <span className="field-label">Titelbild</span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               {imageUrl && (
                 <img
                   src={imageUrl}
@@ -174,7 +179,7 @@ export function RecipeEditorModal({
               )}
               <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer' }}>
                 <Camera size={15} />
-                {imageUrl ? 'Foto ändern' : 'Foto wählen'}
+                {imageUrl ? 'Anderes Foto' : 'Foto wählen'}
                 <input
                   type="file"
                   accept="image/*"
@@ -182,16 +187,34 @@ export function RecipeEditorModal({
                   onChange={handleImageUpload}
                 />
               </label>
+              {(initialDraft.originalScanUrl || imageUrl) && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  id="btn-open-cover-cropper"
+                  onClick={() => setShowCropper(true)}
+                >
+                  <Crop size={15} />
+                  {initialDraft.originalScanUrl ? 'Foto aus Scan ausschneiden' : 'Zuschneiden'}
+                </button>
+              )}
               {imageUrl && (
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
                   onClick={() => setImageUrl('')}
                 >
-                  Entfernen
+                  Ohne Bild
                 </button>
               )}
             </div>
+            {initialDraft.originalScanUrl && !imageUrl && (
+              <span className="settings-desc">
+                Im Scan wurde kein eindeutiges Gericht-Foto erkannt. Du kannst oben über{' '}
+                <em>„Foto aus Scan ausschneiden“</em> manuell einen Bereich wählen oder ein eigenes
+                Foto hinzufügen.
+              </span>
+            )}
           </div>
 
           <div className="field">
@@ -474,16 +497,63 @@ export function RecipeEditorModal({
           </div>
         </form>
 
-        <div className="modal-footer">
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
-            Abbrechen
-          </button>
-          <button type="submit" form="recipe-editor-form" className="btn btn-primary" id="btn-save-recipe">
-            <Save size={16} />
-            Speichern
-          </button>
+        <div className="modal-footer" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+          <div>
+            {isEditingExisting && onDelete && initialDraft.id && (
+              !confirmDelete ? (
+                <button
+                  type="button"
+                  className="btn btn-danger-soft btn-sm"
+                  id="btn-editor-delete-recipe"
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  <Trash2 size={15} />
+                  Löschen
+                </button>
+              ) : (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-danger-soft btn-sm"
+                    id="btn-editor-confirm-delete"
+                    onClick={() => onDelete(initialDraft.id!)}
+                  >
+                    Wirklich löschen
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setConfirmDelete(false)}
+                  >
+                    Nein
+                  </button>
+                </div>
+              )
+            )}
+          </div>
+
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button type="button" className="btn btn-secondary" onClick={onClose}>
+              Abbrechen
+            </button>
+            <button type="submit" form="recipe-editor-form" className="btn btn-primary" id="btn-save-recipe">
+              <Save size={16} />
+              Speichern
+            </button>
+          </div>
         </div>
       </div>
+
+      {showCropper && (initialDraft.originalScanUrl || imageUrl) && (
+        <CoverCropModal
+          sourceImageUrl={initialDraft.originalScanUrl || imageUrl}
+          onClose={() => setShowCropper(false)}
+          onApply={(cropped) => {
+            setImageUrl(cropped);
+            setShowCropper(false);
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -1,4 +1,10 @@
 import type { ByokProvider, Recipe, RecipeDraft, UserSettings } from '../types/recipe';
+import {
+  cropDataUrlByBox,
+  detectFoodPhotoRegionHeuristic,
+  isValidPhotoBox,
+  type NormalizedBox,
+} from './coverCropper';
 import { createId, inferClusterAndMode } from './recipeParser';
 
 export const DEFAULT_BYOK_MODELS: Record<Exclude<ByokProvider, 'none'>, string> = {
@@ -229,6 +235,7 @@ export async function extractRecipeWithPersonalAi(params: {
   text?: string;
   imageDataUrl?: string;
   sourceType: 'link' | 'foto' | 'screenshot' | 'text';
+  coverMode?: 'auto' | 'full' | 'none';
   sourceUrl?: string;
   imageUrl?: string;
   originalScanUrl?: string;
@@ -237,6 +244,15 @@ export async function extractRecipeWithPersonalAi(params: {
   if (!isAiConfigured(settings) || settings.byokProvider === 'none') {
     throw new Error('Kein persönlicher KI-API-Schlüssel hinterlegt.');
   }
+
+  const photoBoxInstructions = params.imageDataUrl
+    ? `,
+  "photoBox": {"x": 0, "y": 0, "w": 1000, "h": 500} oder null`
+    : '';
+
+  const photoBoxGuidance = params.imageDataUrl
+    ? `\n\nWichtig für "photoBox": Prüfe genau, ob im Bild ein echtes, appetitliches Foto des fertigen Gerichts/Kuchens enthalten ist (NICHT nur Rezepttext, Überschriften oder App-Oberfläche). Wenn ein echtes Gericht-Foto sichtbar ist, gib in "photoBox" die engen normalisierten Koordinaten (0 bis 1000) genau dieses Foto-Rechtecks ohne umgebenden Text an (x=links, y=oben, w=Breite, h=Höhe). Falls das Bild reiner Rezepttext ohne Gericht-Foto ist, setze "photoBox" zwingend auf null.`
+    : '';
 
   const prompt = `Extrahiere das Rezept als reines JSON-Objekt auf Deutsch mit genau diesem Schema (keine Erklärungen, nur JSON):
 {
@@ -248,8 +264,8 @@ export async function extractRecipeWithPersonalAi(params: {
   "cookMinutes": 25,
   "difficulty": "einfach" | "mittel" | "anspruchsvoll",
   "ingredients": [{"amount": "200", "unit": "g", "name": "Weizenmehl", "note": ""}],
-  "steps": ["Schritt 1...", "Schritt 2..."]
-}${params.text ? `\n\nRezepttext:\n${params.text.slice(0, 9000)}` : ''}`;
+  "steps": ["Schritt 1...", "Schritt 2..."]${photoBoxInstructions}
+}${photoBoxGuidance}${params.text ? `\n\nRezepttext:\n${params.text.slice(0, 9000)}` : ''}`;
 
   const rawText = await callPersonalAi({
     provider: settings.byokProvider,
@@ -270,12 +286,40 @@ export async function extractRecipeWithPersonalAi(params: {
     difficulty?: 'einfach' | 'mittel' | 'anspruchsvoll';
     ingredients?: Array<{ amount?: string; unit?: string; name?: string; note?: string }>;
     steps?: string[];
+    photoBox?: NormalizedBox | null;
   };
+
+  let resolvedImageUrl = params.imageUrl;
+  const coverMode = params.coverMode || 'auto';
+  if (params.imageDataUrl && coverMode === 'auto') {
+    if (isValidPhotoBox(parsed.photoBox)) {
+      try {
+        resolvedImageUrl = await cropDataUrlByBox(params.imageDataUrl, parsed.photoBox, 1000, 0.85);
+      } catch {
+        resolvedImageUrl = undefined;
+      }
+    } else if (parsed.photoBox === null) {
+      // AI explicitly determined this is a text-only screenshot -> no ugly text cover
+      resolvedImageUrl = undefined;
+    } else {
+      // AI omitted photoBox -> fall back to local food-photo region detector
+      try {
+        const heuristicBox = await detectFoodPhotoRegionHeuristic(params.imageDataUrl);
+        resolvedImageUrl = heuristicBox
+          ? await cropDataUrlByBox(params.imageDataUrl, heuristicBox, 1000, 0.85)
+          : undefined;
+      } catch {
+        resolvedImageUrl = undefined;
+      }
+    }
+  } else if (coverMode === 'none') {
+    resolvedImageUrl = undefined;
+  }
 
   return buildDraftFromAiJson(parsed, {
     sourceType: params.sourceType,
     sourceUrl: params.sourceUrl,
-    imageUrl: params.imageUrl,
+    imageUrl: resolvedImageUrl,
     originalScanUrl: params.originalScanUrl,
   });
 }

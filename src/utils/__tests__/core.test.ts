@@ -22,6 +22,7 @@ import {
   sanitizeSafeHttpUrl,
   sanitizeSafeImageUrl,
 } from '../security';
+import { isValidPhotoBox, normalizePhotoBox } from '../coverCropper';
 // @ts-expect-error ESM helper without d.ts
 import { isPrivateOrReservedIp, isSafePublicUrlSyntax } from '../../../server/recipeExtractor.mjs';
 
@@ -201,5 +202,15 @@ describe('security hardening', () => {
     expect(isSafePublicUrlSyntax('http://localhost:8080/secret')).toBe(false);
     expect(isSafePublicUrlSyntax('file:///etc/passwd')).toBe(false);
     expect(isSafePublicUrlSyntax('https://www.chefkoch.de/rezepte/123')).toBe(true);
+  });
+
+  it('validates and clamps detected dish photoBox coordinates cleanly', () => {
+    expect(isValidPhotoBox(null)).toBe(false);
+    expect(isValidPhotoBox({ x: 10, y: 10, w: 50, h: 40 })).toBe(false);
+    expect(isValidPhotoBox({ x: 50, y: 80, w: 900, h: 420 })).toBe(true);
+
+    const clamped = normalizePhotoBox({ x: 800, y: 700, w: 500, h: 600 });
+    expect(clamped.x + clamped.w).toBeLessThanOrEqual(1000);
+    expect(clamped.y + clamped.h).toBeLessThanOrEqual(1000);
   });
 });

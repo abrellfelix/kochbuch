@@ -246,6 +246,18 @@ export function RecipeDetail({
             <Pencil size={15} />
             Bearbeiten
           </button>
+
+          <button
+            type="button"
+            className="btn-icon"
+            id="btn-detail-delete-top"
+            onClick={() => setConfirmDelete(true)}
+            aria-label="Rezept löschen"
+            title="Rezept löschen"
+            style={{ color: 'var(--danger)' }}
+          >
+            <Trash2 size={17} />
+          </button>
         </div>
       </div>
 
@@ -625,37 +637,66 @@ export function RecipeDetail({
 
       {/* Danger / Delete Recipe */}
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }} className="no-print">
-        {!confirmDelete ? (
-          <button
-            type="button"
-            className="btn btn-danger-soft btn-sm"
-            id="btn-delete-recipe"
-            onClick={() => setConfirmDelete(true)}
-          >
-            <Trash2 size={15} />
-            Rezept löschen
-          </button>
-        ) : (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span className="result-count">Wirklich löschen?</span>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setConfirmDelete(false)}
-            >
-              Abbrechen
-            </button>
-            <button
-              type="button"
-              className="btn btn-danger-soft btn-sm"
-              id="btn-confirm-delete-recipe"
-              onClick={() => onDelete(recipe.id)}
-            >
-              Endgültig löschen
-            </button>
-          </div>
-        )}
+        <button
+          type="button"
+          className="btn btn-danger-soft btn-sm"
+          id="btn-delete-recipe"
+          onClick={() => setConfirmDelete(true)}
+        >
+          <Trash2 size={15} />
+          Rezept löschen
+        </button>
       </div>
+
+      {/* Delete Confirmation Modal */}
+      {confirmDelete && (
+        <div className="modal-backdrop" onClick={() => setConfirmDelete(false)}>
+          <div
+            className="modal-sheet"
+            style={{ maxWidth: 420 }}
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Rezept löschen bestätigen"
+          >
+            <div className="modal-header">
+              <h2 className="modal-title">Rezept wirklich löschen?</h2>
+              <button
+                type="button"
+                className="btn-icon"
+                onClick={() => setConfirmDelete(false)}
+                aria-label="Schließen"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <p className="settings-desc">
+                Möchtest du <strong>„{recipe.title}“</strong> (inkl. aller Kommentare) endgültig
+                aus deinem Kochbuch entfernen?
+              </p>
+            </div>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setConfirmDelete(false)}
+              >
+                Abbrechen
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger-soft"
+                id="btn-confirm-delete-recipe"
+                onClick={() => onDelete(recipe.id)}
+              >
+                <Trash2 size={15} />
+                Endgültig löschen
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* PDF & Print Options Modal */}
       {showPdfModal && (

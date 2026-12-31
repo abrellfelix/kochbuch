@@ -822,6 +822,10 @@ export default function App() {
           isEditingExisting={editorState.isExisting}
           availableClusters={availableClusters}
           onSave={handleSaveDraft}
+          onDelete={(id) => {
+            setEditorState(null);
+            void handleDeleteRecipe(id);
+          }}
           onClose={() => setEditorState(null)}
         />
       )}
