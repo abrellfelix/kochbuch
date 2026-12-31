@@ -145,31 +145,40 @@ async function renderRecipeToDoc(
 
   const headerTopY = y;
 
-  // Category & Mode pill text
+  // Category & Mode kicker text (baseline aligned cleanly with top of photo)
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.2);
   doc.setTextColor(...COLORS.terracotta);
   const metaHeader = `${recipe.cluster.toUpperCase()}  ·  ${recipe.mode === 'backen' ? 'BACKEN' : 'KOCHEN'}`;
-  doc.text(metaHeader, margin, y + 2);
-  y += 7;
+  const kickerBaselineY = headerTopY + 2.4;
+  doc.text(metaHeader, margin, kickerBaselineY);
 
-  // Title (shrinks smoothly if long)
+  // Title (shrinks smoothly if long; baseline offset accounts for cap height so it never touches the kicker)
   const titleFontSize = recipe.title.length > 42 ? 17 : recipe.title.length > 28 ? 19.5 : 22;
+  const titleCapHeightMm = titleFontSize * 0.255;
+  const titleLineStepMm = titleFontSize * 0.405;
+  const titleBaselineY = kickerBaselineY + 3.8 + titleCapHeightMm;
+
   doc.setFont('times', 'bold');
   doc.setFontSize(titleFontSize);
   doc.setTextColor(...COLORS.ink);
   const titleLines = doc.splitTextToSize(recipe.title, headerTextW) as string[];
-  doc.text(titleLines, margin, y);
-  y += titleLines.length * (titleFontSize * 0.37) + 2;
+  doc.text(titleLines, margin, titleBaselineY);
+
+  const lastTitleBaselineY = titleBaselineY + (titleLines.length - 1) * titleLineStepMm;
+  y = lastTitleBaselineY + 6.8;
 
   // Subtitle
   if (recipe.subtitle) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9.5);
     doc.setTextColor(...COLORS.muted);
-    const subLines = doc.splitTextToSize(recipe.subtitle, headerTextW) as string[];
-    doc.text(subLines.slice(0, 3), margin, y);
-    y += Math.min(3, subLines.length) * 4.3 + 2.5;
+    const subLines = (doc.splitTextToSize(recipe.subtitle, headerTextW) as string[]).slice(0, 3);
+    doc.text(subLines, margin, y);
+    const lastSubBaselineY = y + (subLines.length - 1) * 4.0;
+    y = lastSubBaselineY + 7.2;
+  } else {
+    y = lastTitleBaselineY + 8.2;
   }
 
   // Metadata strip (Portionen · Zeit · Schwierigkeit)
@@ -193,7 +202,7 @@ async function renderRecipeToDoc(
     doc.text(badge, pillX + 3.5, pillY + 0.6);
     pillX += bw + 2.5;
   }
-  y += 6;
+  y = pillY + 2.6 + 4.8;
 
   // Tags row
   if (recipe.tags.length > 0) {
@@ -201,8 +210,8 @@ async function renderRecipeToDoc(
     doc.setFontSize(7.8);
     doc.setTextColor(...COLORS.sage);
     const tagLine = recipe.tags.slice(0, 5).map((t) => `#${t}`).join('   ');
-    doc.text(tagLine, margin, y + 1);
-    y += 4.5;
+    doc.text(tagLine, margin, y);
+    y += 4.2;
   }
 
   // Draw crisp framed cover photo on the right side of the header
@@ -216,7 +225,7 @@ async function renderRecipeToDoc(
       drawW = drawH * imgRatio;
     }
     const imgX = margin + contentWidth - drawW;
-    const imgY = headerTopY - 1;
+    const imgY = headerTopY;
 
     // Subtle warm frame around photo
     doc.setFillColor(...COLORS.white);
