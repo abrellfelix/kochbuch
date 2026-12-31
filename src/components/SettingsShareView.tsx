@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   FileDown,
+  FolderSync,
   KeyRound,
   Loader2,
   Plus,
@@ -23,6 +24,7 @@ import {
   DEFAULT_BYOK_MODELS,
   isAiConfigured,
   PROVIDER_LABELS,
+  RECOMMENDED_MODELS,
   testAiConnection,
 } from '../utils/aiAssistant';
 import type { DriveSession } from '../utils/googleDriveSync';
@@ -58,7 +60,11 @@ export function SettingsShareView({
   const [newStaple, setNewStaple] = useState('');
   const [showApiKey, setShowApiKey] = useState(false);
   const [isTestingAi, setIsTestingAi] = useState(false);
-  const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [aiTestResult, setAiTestResult] = useState<{
+    ok: boolean;
+    message: string;
+    suggestedModel?: string;
+  } | null>(null);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [isConnectingDrive, setIsConnectingDrive] = useState(false);
 
@@ -98,7 +104,7 @@ export function SettingsShareView({
         includeImage: true,
         includeComments: true,
       });
-      onNotify(`Komplettes Kochbuch als „${file}“ heruntergeladen!`);
+      onNotify(`Komplettes Kochbuch als „${file}“ bereitgestellt!`);
     } catch {
       onNotify('PDF-Export fehlgeschlagen.');
     } finally {
@@ -106,12 +112,15 @@ export function SettingsShareView({
     }
   };
 
-  const handleExportAll = async () => {
+  const handleSaveToDriveOrFile = async (filenameOverride?: string) => {
     try {
       const json = createExportJson(recipes);
-      const filename = `kochbuch-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      await saveOrShareJsonFile(filename, json, 'Kochbuch Backup');
-      onNotify(`Kochbuch mit ${recipes.length} Rezepten exportiert.`);
+      const filename =
+        filenameOverride ||
+        settings.googleDriveFileName.trim() ||
+        `kochbuch-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      await saveOrShareJsonFile(filename, json, 'Kochbuch Sicherung');
+      onNotify(`Kochbuch (${recipes.length} Rezepte) zum Speichern in Google Drive / Dateien bereitgestellt.`);
     } catch {
       onNotify('Backup konnte nicht exportiert werden.');
     }
@@ -165,13 +174,19 @@ export function SettingsShareView({
     }
   };
 
+  const activeProviderModels =
+    settings.byokProvider !== 'none' ? RECOMMENDED_MODELS[settings.byokProvider] : [];
+  const effectiveModelValue =
+    settings.byokModel.trim() ||
+    (settings.byokProvider !== 'none' ? DEFAULT_BYOK_MODELS[settings.byokProvider] : '');
+
   return (
     <section aria-label="Einstellungen, KI, Google Drive und PDF-Export">
       <div className="search-hero">
         <h1 className="page-heading">KI, Google Drive &amp; Teilen</h1>
         <p className="page-lead">
-          100 % unabhängig je Nutzer – verbinde bei Bedarf deinen eigenen KI-API-Schlüssel und dein
-          eigenes Google Drive.
+          100 % unabhängig &amp; kostenlos je Nutzer – verbinde bei Bedarf deinen eigenen
+          KI-API-Schlüssel und sichere dein Kochbuch direkt in deinem Google Drive.
         </p>
       </div>
 
@@ -195,11 +210,11 @@ export function SettingsShareView({
           </div>
 
           <p className="settings-desc">
-            Verbinde deinen eigenen API-Schlüssel, um KI direkt in der App zu nutzen: für{' '}
-            <strong>Foto-/Handschrift-Import</strong>, den{' '}
-            <strong>KI-Küchenassistenten in jedem Rezept</strong> (Zutaten ersetzen, vegan anpassen,
-            Tipps) und <strong>KI-Rezeptideen in der Resteküche</strong>. Dein Schlüssel verlässt
-            niemals dein Gerät außer direkt an deinen gewählten KI-Anbieter.
+            Verbinde deinen eigenen API-Schlüssel für <strong>Foto-/Handschrift-Import</strong>, den{' '}
+            <strong>KI-Küchenassistenten in jedem Rezept</strong> und{' '}
+            <strong>KI-Rezeptideen in der Resteküche</strong>. Für{' '}
+            <strong>Google Gemini</strong> ist automatisch das kostenlose Modell{' '}
+            <code>gemini-3.5-flash-lite</code> vorausgewählt.
           </p>
 
           <div className="form-grid-2">
@@ -212,10 +227,12 @@ export function SettingsShareView({
                 className="select"
                 value={settings.byokProvider}
                 onChange={(e) => {
+                  const nextProvider = e.target.value as ByokProvider;
                   setAiTestResult(null);
                   onUpdateSettings({
                     ...settings,
-                    byokProvider: e.target.value as ByokProvider,
+                    byokProvider: nextProvider,
+                    byokModel: '',
                   });
                 }}
               >
@@ -230,7 +247,7 @@ export function SettingsShareView({
             {settings.byokProvider !== 'none' && (
               <div className="field">
                 <label className="field-label" htmlFor="input-byok-model">
-                  Modell (optional)
+                  Modell (Vorauswahl: {DEFAULT_BYOK_MODELS[settings.byokProvider]})
                 </label>
                 <input
                   id="input-byok-model"
@@ -238,7 +255,10 @@ export function SettingsShareView({
                   className="input"
                   placeholder={DEFAULT_BYOK_MODELS[settings.byokProvider]}
                   value={settings.byokModel}
-                  onChange={(e) => onUpdateSettings({ ...settings, byokModel: e.target.value })}
+                  onChange={(e) => {
+                    setAiTestResult(null);
+                    onUpdateSettings({ ...settings, byokModel: e.target.value });
+                  }}
                 />
               </div>
             )}
@@ -246,9 +266,28 @@ export function SettingsShareView({
 
           {settings.byokProvider !== 'none' && (
             <>
+              <div className="quick-chips-wrap" style={{ marginBottom: 2 }}>
+                {activeProviderModels.map((m) => {
+                  const isActive = effectiveModelValue === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      className={`chip ${isActive ? 'active-sage' : ''}`}
+                      onClick={() => {
+                        setAiTestResult(null);
+                        onUpdateSettings({ ...settings, byokModel: m.id });
+                      }}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+
               <div className="field">
                 <label className="field-label" htmlFor="input-byok-key">
-                  Dein persönlicher API-Schlüssel (nur lokal im Browser gespeichert)
+                  Dein persönlicher API-Schlüssel (nur lokal gespeichert)
                 </label>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <input
@@ -288,8 +327,7 @@ export function SettingsShareView({
                     onUpdateSettings({ ...settings, byokSessionOnly: e.target.checked })
                   }
                 />
-                Schlüssel nur für diese Sitzung merken (wird beim Schließen des Browsers automatisch
-                gelöscht – empfohlen auf fremden Geräten)
+                Schlüssel nur für diese Sitzung merken (empfohlen auf fremden Geräten)
               </label>
 
               <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -329,196 +367,233 @@ export function SettingsShareView({
 
               {aiTestResult && (
                 <div className={`alert-box ${aiTestResult.ok ? 'info' : 'error'}`}>
-                  {aiTestResult.message}
+                  <div>{aiTestResult.message}</div>
+                  {aiTestResult.suggestedModel && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ marginTop: 8 }}
+                      onClick={() => {
+                        onUpdateSettings({
+                          ...settings,
+                          byokModel: aiTestResult.suggestedModel || '',
+                        });
+                        setAiTestResult(null);
+                      }}
+                    >
+                      Modell „{aiTestResult.suggestedModel}“ übernehmen
+                    </button>
+                  )}
                 </div>
               )}
             </>
           )}
         </div>
 
-        {/* 2. INDIVIDUAL GOOGLE DRIVE SYNC (PER USER'S OWN ACCOUNT) */}
+        {/* 2. 100% FREE GOOGLE DRIVE STORAGE (NO KEY NEEDED ON ANDROID!) */}
         <div className="settings-card" id="card-settings-gdrive">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
             <h2>
               <Cloud size={20} color="var(--accent-sage)" />
-              Google Drive Speicherung (eigener Account)
+              Google Drive Speicherung
             </h2>
-            <span className={`status-pill ${driveConnected ? 'connected' : 'idle'}`}>
-              {driveConnected ? (
-                <>
-                  <CheckCircle2 size={13} /> Verbunden
-                </>
-              ) : (
-                'Nicht verbunden'
-              )}
+            <span className="status-pill connected">
+              <CheckCircle2 size={13} /> 100 % kostenlos · ohne Schlüssel
             </span>
           </div>
 
           <p className="settings-desc">
-            Jeder Nutzer kann sein <strong>eigenes Google-Konto</strong> verbinden, um das gesamte
-            Kochbuch als Datei (<code>{settings.googleDriveFileName || 'kochbuch-rezepte.json'}</code>)
-            in seinem persönlichen Google Drive zu sichern und zwischen Handy &amp; Tablet
-            abzugleichen. Die App fordert nur minimalen Zugriff auf ihre eigene Datei an (
-            <code>drive.file</code>).
+            Sichere dein gesamtes Kochbuch als <code>kochbuch-rezepte.json</code> direkt in deinem
+            eigenen <strong>Google Drive</strong> (oder einem gemeinsamen Familien-Ordner) –{' '}
+            <strong>komplett kostenlos, ohne Cloud-Konto-Einrichtung und ohne extra Schlüssel</strong>!
           </p>
 
-          {driveConnected && (
-            <div className="alert-box info">
-              Verbunden als <strong>{driveSession?.email || settings.googleDriveConnectedEmail || 'Google-Konto'}</strong>
-              {settings.googleDriveLastSyncAt && (
-                <> · Zuletzt synchronisiert: {formatSyncTime(settings.googleDriveLastSyncAt)}</>
-              )}
-            </div>
-          )}
-
-          <div className="form-grid-2">
-            <div className="field">
-              <label className="field-label" htmlFor="input-gdrive-client-id">
-                Google OAuth Client-ID (Web-App)
-              </label>
-              <input
-                id="input-gdrive-client-id"
-                type="text"
-                className="input"
-                placeholder="1234567890-xxxx.apps.googleusercontent.com"
-                value={settings.googleDriveClientId}
-                onChange={(e) =>
-                  onUpdateSettings({ ...settings, googleDriveClientId: e.target.value })
-                }
-              />
-            </div>
-
-            <div className="field">
-              <label className="field-label" htmlFor="input-gdrive-filename">
-                Dateiname in Google Drive
-              </label>
-              <input
-                id="input-gdrive-filename"
-                type="text"
-                className="input"
-                placeholder="kochbuch-rezepte.json"
-                value={settings.googleDriveFileName}
-                onChange={(e) =>
-                  onUpdateSettings({ ...settings, googleDriveFileName: e.target.value })
-                }
-              />
-            </div>
-          </div>
-
-          <div className="field">
-            <label className="field-label" htmlFor="input-gdrive-shared-id">
-              Optional: Geteilte Google-Drive-Datei-ID (z. B. für gemeinsames Familien-Kochbuch)
-            </label>
-            <input
-              id="input-gdrive-shared-id"
-              type="text"
-              className="input"
-              placeholder="Leer lassen für eigenes Drive · oder Datei-ID einer geteilten JSON-Datei"
-              value={settings.googleDriveSharedFileId}
-              onChange={(e) =>
-                onUpdateSettings({ ...settings, googleDriveSharedFileId: e.target.value })
-              }
-            />
-          </div>
-
-          <label className="toggle-label">
-            <input
-              type="checkbox"
-              id="checkbox-gdrive-autosync"
-              checked={settings.googleDriveAutoSync}
-              onChange={(e) =>
-                onUpdateSettings({ ...settings, googleDriveAutoSync: e.target.checked })
-              }
-            />
-            Änderungen automatisch mit meinem Google Drive synchronisieren (solange verbunden)
-          </label>
-
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            {!driveConnected ? (
-              <button
-                type="button"
-                className="btn btn-sage btn-sm"
-                id="btn-connect-gdrive"
-                disabled={isConnectingDrive}
-                onClick={handleConnectDriveClick}
-              >
-                {isConnectingDrive ? (
-                  <>
-                    <Loader2 size={15} className="spin" />
-                    Verbinde mit Google…
-                  </>
+            <button
+              type="button"
+              className="btn btn-sage btn-sm"
+              id="btn-save-direct-gdrive"
+              onClick={() => handleSaveToDriveOrFile('kochbuch-rezepte.json')}
+            >
+              <FolderSync size={15} />
+              In Google Drive sichern ({recipes.length})
+            </button>
+
+            <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer' }}>
+              <Upload size={15} />
+              Aus Google Drive laden &amp; abgleichen
+              <input
+                type="file"
+                accept="application/json,.json"
+                style={{ display: 'none' }}
+                onChange={handleImportFile}
+              />
+            </label>
+          </div>
+
+          <div className="alert-box info">
+            <strong>So geht&apos;s auf dem Handy:</strong> Tippe auf <em>„In Google Drive sichern“</em>{' '}
+            und wähle im Android-Menü einfach deine <strong>Google-Drive-App</strong>. Zum Abgleichen
+            auf einem zweiten Handy (z. B. deiner Frau) tippe auf{' '}
+            <em>„Aus Google Drive laden &amp; abgleichen“</em> und wähle die Datei dort aus – neue
+            Rezepte und Kommentare werden automatisch zusammengeführt.
+          </div>
+
+          {/* Optional advanced Web OAuth Drive Auto-Sync (collapsed by default so Android users aren't confused!) */}
+          <details className="details-guide">
+            <summary>
+              Optional (nur für Browser-Version): Automatischer Live-Sync per Google-OAuth (100 % kostenlos)
+            </summary>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 12 }}>
+              <p className="settings-desc">
+                <strong>Hinweis zu Kosten-Bannern:</strong> Die Google Drive API ist für private
+                Nutzung <strong>100 % kostenlos</strong>. Werbebanner für „300 € Testguthaben“ oder
+                Abrechnungskonten in der Google Cloud Console einfach <strong>ignorieren</strong> –
+                es ist <strong>keine Kreditkarte</strong> erforderlich!
+              </p>
+
+              {driveConnected && (
+                <div className="alert-box info">
+                  Verbunden als{' '}
+                  <strong>
+                    {driveSession?.email || settings.googleDriveConnectedEmail || 'Google-Konto'}
+                  </strong>
+                  {settings.googleDriveLastSyncAt && (
+                    <> · Zuletzt synchronisiert: {formatSyncTime(settings.googleDriveLastSyncAt)}</>
+                  )}
+                </div>
+              )}
+
+              <div className="form-grid-2">
+                <div className="field">
+                  <label className="field-label" htmlFor="input-gdrive-client-id">
+                    Google OAuth Client-ID (Web-App)
+                  </label>
+                  <input
+                    id="input-gdrive-client-id"
+                    type="text"
+                    className="input"
+                    placeholder="1234567890-xxxx.apps.googleusercontent.com"
+                    value={settings.googleDriveClientId}
+                    onChange={(e) =>
+                      onUpdateSettings({ ...settings, googleDriveClientId: e.target.value })
+                    }
+                  />
+                </div>
+
+                <div className="field">
+                  <label className="field-label" htmlFor="input-gdrive-filename">
+                    Dateiname in Google Drive
+                  </label>
+                  <input
+                    id="input-gdrive-filename"
+                    type="text"
+                    className="input"
+                    placeholder="kochbuch-rezepte.json"
+                    value={settings.googleDriveFileName}
+                    onChange={(e) =>
+                      onUpdateSettings({ ...settings, googleDriveFileName: e.target.value })
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="field">
+                <label className="field-label" htmlFor="input-gdrive-shared-id">
+                  Optional: Geteilte Google-Drive-Datei-ID
+                </label>
+                <input
+                  id="input-gdrive-shared-id"
+                  type="text"
+                  className="input"
+                  placeholder="Leer lassen für eigenes Drive"
+                  value={settings.googleDriveSharedFileId}
+                  onChange={(e) =>
+                    onUpdateSettings({ ...settings, googleDriveSharedFileId: e.target.value })
+                  }
+                />
+              </div>
+
+              <label className="toggle-label">
+                <input
+                  type="checkbox"
+                  id="checkbox-gdrive-autosync"
+                  checked={settings.googleDriveAutoSync}
+                  onChange={(e) =>
+                    onUpdateSettings({ ...settings, googleDriveAutoSync: e.target.checked })
+                  }
+                />
+                Änderungen automatisch synchronisieren (nur Browser-Version)
+              </label>
+
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                {!driveConnected ? (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    id="btn-connect-gdrive"
+                    disabled={isConnectingDrive}
+                    onClick={handleConnectDriveClick}
+                  >
+                    {isConnectingDrive ? (
+                      <>
+                        <Loader2 size={15} className="spin" />
+                        Verbinde mit Google…
+                      </>
+                    ) : (
+                      <>
+                        <Cloud size={15} />
+                        Per OAuth verbinden
+                      </>
+                    )}
+                  </button>
                 ) : (
                   <>
-                    <Cloud size={15} />
-                    Mit meinem Google Drive verbinden
+                    <button
+                      type="button"
+                      className="btn btn-sage btn-sm"
+                      id="btn-sync-gdrive-now"
+                      disabled={isSyncingDrive}
+                      onClick={onSyncDriveNow}
+                    >
+                      {isSyncingDrive ? (
+                        <>
+                          <Loader2 size={15} className="spin" />
+                          Synchronisiere…
+                        </>
+                      ) : (
+                        <>
+                          <RefreshCw size={15} />
+                          Jetzt synchronisieren
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      id="btn-disconnect-gdrive"
+                      onClick={onDisconnectDrive}
+                    >
+                      <CloudOff size={15} />
+                      Trennen
+                    </button>
                   </>
                 )}
-              </button>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="btn btn-sage btn-sm"
-                  id="btn-sync-gdrive-now"
-                  disabled={isSyncingDrive}
-                  onClick={onSyncDriveNow}
-                >
-                  {isSyncingDrive ? (
-                    <>
-                      <Loader2 size={15} className="spin" />
-                      Synchronisiere…
-                    </>
-                  ) : (
-                    <>
-                      <RefreshCw size={15} />
-                      Jetzt synchronisieren
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  id="btn-disconnect-gdrive"
-                  onClick={onDisconnectDrive}
-                >
-                  <CloudOff size={15} />
-                  Trennen
-                </button>
-              </>
-            )}
-          </div>
-
-          <details className="details-guide">
-            <summary>Kurzanleitung: Eigene Google OAuth Client-ID erstellen (kostenlos, 2 Min.)</summary>
-            <ol>
-              <li>
-                Öffne die Google Cloud Console, wähle ein Projekt und aktiviere die{' '}
-                <strong>Google Drive API</strong>.
-              </li>
-              <li>
-                Lege unter <em>APIs &amp; Dienste → Anmeldedaten → OAuth-Client-ID</em> eine{' '}
-                <strong>Webanwendung</strong> an und trage deine App-URL unter{' '}
-                <em>Autorisierte JavaScript-Quellen</em> ein (z. B. deine Domain oder{' '}
-                <code>http://localhost:5173</code>).
-              </li>
-              <li>
-                Kopiere die Client-ID oben hinein (oder setze <code>VITE_GOOGLE_CLIENT_ID</code> beim
-                Hosting) – danach kann sich jeder Nutzer mit seinem eigenen Google-Konto verbinden!
-              </li>
-            </ol>
+              </div>
+            </div>
           </details>
         </div>
 
-        {/* 3. PDF COOKBOOK & JSON BACKUP / SHARE */}
+        {/* 3. PDF COOKBOOK & JSON BACKUP */}
         <div className="settings-card" id="card-settings-pdf-backup">
           <h2>
             <FileDown size={20} color="var(--accent-terracotta)" />
-            PDF-Druck, Backup &amp; Teilen
+            PDF-Druck &amp; Lokales Backup
           </h2>
           <p className="settings-desc">
-            Drucke einzelne Rezepte direkt in der Rezeptansicht als PDF aus – oder lade hier dein
-            gesamtes Kochbuch inklusive Deckblatt und Inhaltsverzeichnis als druckfertiges PDF
-            herunter. Über JSON kannst du Rezepte außerdem ohne Cloud teilen &amp; zusammenführen.
+            Drucke einzelne Rezepte direkt in der Rezeptansicht als PDF aus – oder erstelle hier
+            dein gesamtes Kochbuch inklusive Deckblatt und Inhaltsverzeichnis als druckfertiges
+            A4-PDF.
           </p>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             <button
@@ -545,22 +620,13 @@ export function SettingsShareView({
               type="button"
               className="btn btn-secondary btn-sm"
               id="btn-export-cookbook"
-              onClick={handleExportAll}
+              onClick={() =>
+                handleSaveToDriveOrFile(`kochbuch-backup-${new Date().toISOString().slice(0, 10)}.json`)
+              }
             >
               <Download size={15} />
               JSON-Backup exportieren
             </button>
-
-            <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer' }}>
-              <Upload size={15} />
-              JSON importieren &amp; mergen
-              <input
-                type="file"
-                accept="application/json,.json"
-                style={{ display: 'none' }}
-                onChange={handleImportFile}
-              />
-            </label>
           </div>
         </div>
 
@@ -634,18 +700,17 @@ export function SettingsShareView({
         <div className="settings-card">
           <h2>
             <ShieldCheck size={20} color="var(--accent-sage)" />
-            Unabhängig, lokal &amp; als Handy-App installierbar
+            100 % unabhängig &amp; kostenlos
           </h2>
           <p className="settings-desc">
-            Jede Person nutzt diese App komplett eigenständig. Daten bleiben standardmäßig lokal auf
-            dem Gerät (IndexedDB) oder optional im eigenen Google Drive – niemals über ein fremdes
-            Betreiber-Konto.
+            Jede Person nutzt diese App komplett eigenständig ohne laufende Gebühren. Alle Rezepte
+            bleiben lokal auf dem Gerät oder in deinem persönlichen Google Drive.
           </p>
           <p className="settings-desc" style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
             <Smartphone size={18} color="var(--accent-terracotta)" style={{ flexShrink: 0, marginTop: 2 }} />
             <span>
-              <strong>iPhone (Safari):</strong> Teilen → <em>„Zum Home-Bildschirm“</em>.{' '}
-              <strong>Android (Chrome):</strong> Menü → <em>„App installieren“</em>.
+              <strong>iPhone-Version (Safari):</strong> Auf <code>abrellfelix.github.io/kochbuch</code>{' '}
+              über Teilen → <em>„Zum Home-Bildschirm“</em> installieren.
             </span>
           </p>
         </div>

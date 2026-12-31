@@ -2,9 +2,28 @@ import type { ByokProvider, Recipe, RecipeDraft, UserSettings } from '../types/r
 import { createId, inferClusterAndMode } from './recipeParser';
 
 export const DEFAULT_BYOK_MODELS: Record<Exclude<ByokProvider, 'none'>, string> = {
-  gemini: 'gemini-2.5-flash',
+  gemini: 'gemini-3.5-flash-lite',
   openai: 'gpt-4o-mini',
   anthropic: 'claude-3-5-haiku-latest',
+};
+
+export const RECOMMENDED_MODELS: Record<
+  Exclude<ByokProvider, 'none'>,
+  Array<{ id: string; label: string }>
+> = {
+  gemini: [
+    { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Kostenlos)' },
+    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
+    { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Kostenlos)' },
+  ],
+  openai: [
+    { id: 'gpt-4o-mini', label: 'GPT-4o mini' },
+    { id: 'gpt-4.1-mini', label: 'GPT-4.1 mini' },
+  ],
+  anthropic: [
+    { id: 'claude-3-5-haiku-latest', label: 'Claude 3.5 Haiku' },
+    { id: 'claude-sonnet-4-0', label: 'Claude Sonnet 4' },
+  ],
 };
 
 export const PROVIDER_LABELS: Record<ByokProvider, string> = {
@@ -21,6 +40,30 @@ export function isAiConfigured(settings: UserSettings): boolean {
 function getEffectiveModel(settings: UserSettings): string {
   if (settings.byokProvider === 'none') return '';
   return settings.byokModel.trim() || DEFAULT_BYOK_MODELS[settings.byokProvider];
+}
+
+export async function fetchAvailableGeminiModels(apiKey: string): Promise<string[]> {
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+    };
+    return (data.models || [])
+      .filter(
+        (m) =>
+          m.name?.startsWith('models/gemini-') &&
+          m.supportedGenerationMethods?.includes('generateContent') &&
+          !m.name.includes('tts') &&
+          !m.name.includes('embedding') &&
+          !m.name.includes('live')
+      )
+      .map((m) => (m.name || '').replace(/^models\//, ''));
+  } catch {
+    return [];
+  }
 }
 
 async function callPersonalAi(params: {
@@ -137,21 +180,45 @@ function parseJsonObjectLoose(raw: string): Record<string, unknown> {
 /**
  * Verifies the user's personal API key directly against their chosen AI provider.
  */
-export async function testAiConnection(settings: UserSettings): Promise<{ ok: boolean; message: string }> {
+export async function testAiConnection(
+  settings: UserSettings
+): Promise<{ ok: boolean; message: string; suggestedModel?: string }> {
   if (!isAiConfigured(settings) || settings.byokProvider === 'none') {
-    return { ok: false, message: 'Bitte zuerst einen Anbieter wählen und deinen API-Schlüssel eintragen.' };
+    return {
+      ok: false,
+      message: 'Bitte zuerst einen Anbieter wählen und deinen API-Schlüssel eintragen.',
+    };
   }
   const model = getEffectiveModel(settings);
-  const reply = await callPersonalAi({
-    provider: settings.byokProvider,
-    apiKey: settings.byokApiKey.trim(),
-    model,
-    prompt: 'Antworte nur mit: OK',
-  });
-  return {
-    ok: reply.length > 0,
-    message: `Verbunden mit ${PROVIDER_LABELS[settings.byokProvider]} (${model})!`,
-  };
+  try {
+    const reply = await callPersonalAi({
+      provider: settings.byokProvider,
+      apiKey: settings.byokApiKey.trim(),
+      model,
+      prompt: 'Antworte nur mit: OK',
+    });
+    return {
+      ok: reply.length > 0,
+      message: `Verbunden mit ${PROVIDER_LABELS[settings.byokProvider]} (${model})!`,
+    };
+  } catch (err) {
+    if (settings.byokProvider === 'gemini') {
+      const available = await fetchAvailableGeminiModels(settings.byokApiKey.trim());
+      const preferred =
+        available.find((m) => m.includes('3.5-flash-lite')) ||
+        available.find((m) => m.includes('flash-lite')) ||
+        available.find((m) => m.includes('flash')) ||
+        available[0];
+      if (preferred && preferred !== model) {
+        return {
+          ok: false,
+          suggestedModel: preferred,
+          message: `Modell „${model}“ wurde von deinem Schlüssel nicht akzeptiert. Empfohlenes verfügbares Modell für deinen Schlüssel: ${preferred}`,
+        };
+      }
+    }
+    throw err;
+  }
 }
 
 /**

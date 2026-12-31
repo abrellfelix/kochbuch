@@ -45,29 +45,37 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: Prepare APK release asset
+      - name: Read app version and prepare APK asset
+        id: pkg
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk Kochbuch-v1.0.0.apk
-          ls -lh Kochbuch-v1.0.0.apk
+          VERSION=$(node -p "require('./package.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "Kochbuch-v${VERSION}.apk"
+          ls -lh "Kochbuch-v${VERSION}.apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Kochbuch-Android-APK
-          path: Kochbuch-v1.0.0.apk
+          name: Kochbuch-Android-APK-v${{ steps.pkg.outputs.version }}
+          path: Kochbuch-v${{ steps.pkg.outputs.version }}.apk
 
       - name: Create or update GitHub Release with APK
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.pkg.outputs.version }}
         run: |
-          if gh release view v1.0.0 >/dev/null 2>&1; then
-            gh release upload v1.0.0 Kochbuch-v1.0.0.apk --clobber
+          TAG="v${VERSION}"
+          APK="Kochbuch-v${VERSION}.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --clobber
           else
-            gh release create v1.0.0 Kochbuch-v1.0.0.apk \
-              --title "Kochbuch v1.0.0 (Android APK)" \
-              --notes "Erste installierbare Android-Version von **Kochbuch** (inkl. Logo 1B, direktem Link-Import ohne Server, Foto-/Screenshot-OCR, KI-Assistent mit eigenem API-Schlüssel, individuellem Google-Drive-Sync, PDF-Export, Teilen & Zutaten-Rückwärtssuche).
+            gh release create "$TAG" "$APK" \
+              --title "Kochbuch ${TAG} (Android APK)" \
+              --notes "Installierbare Android-Version von **Kochbuch ${TAG}**:
+          - **Standard-KI-Modell aktualisiert:** \`gemini-3.5-flash-lite\` (kostenloser Tarif) inkl. Schnellauswahl & automatischer Modell-Erkennung
+          - **Google Drive ohne Schlüssel & 100 % kostenlos:** 1-Klick-Sichern & Abgleichen direkt über dein Google Drive
+          - **Android-Anzeige optimiert:** Kopfzeile überlappt nicht mehr mit Uhrzeit & Akkustand (Android 15/16 Edge-to-Edge Fix)
 
-          ### Installation auf Android
-          1. Unten auf **Kochbuch-v1.0.0.apk** tippen und herunterladen.
-          2. Datei antippen und **Installieren** wählen (falls Android nachfragt, einmalig *„Aus dieser Quelle zulassen“* aktivieren)."
+          ### Update / Installation auf Android
+          Einfach **${APK}** herunterladen, antippen und **Aktualisieren / Installieren** wählen (alle gespeicherten Rezepte bleiben erhalten)."
           fi

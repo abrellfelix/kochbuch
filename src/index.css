@@ -92,7 +92,8 @@ button {
   position: sticky;
   top: 0;
   z-index: 30;
-  background: hsla(37, 45%, 97%, 0.9);
+  padding-top: env(safe-area-inset-top, 0px);
+  background: hsla(37, 45%, 97%, 0.94);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--border-soft);
