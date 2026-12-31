@@ -26,7 +26,7 @@ import {
   isAiConfigured,
   PROVIDER_LABELS,
 } from '../utils/aiAssistant';
-import { exportRecipeToPdf } from '../utils/pdfExporter';
+import { exportRecipeToPdf, shareRecipeAsPdf } from '../utils/pdfExporter';
 import { createId, scaleAmount } from '../utils/recipeParser';
 import { sanitizeSafeHttpUrl } from '../utils/security';
 
@@ -93,7 +93,8 @@ export function RecipeDetail({
   const [showPdfModal, setShowPdfModal] = useState(false);
   const [pdfIncludeImage, setPdfIncludeImage] = useState(true);
   const [pdfIncludeComments, setPdfIncludeComments] = useState(true);
-  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [pdfFitOnePage, setPdfFitOnePage] = useState(true);
+  const [pdfBusyAction, setPdfBusyAction] = useState<'save' | 'share' | null>(null);
 
   // Personal AI Kitchen Assistant state
   const [aiQuestion, setAiQuestion] = useState('');
@@ -159,20 +160,47 @@ export function RecipeDetail({
     setAiResponse('');
   };
 
-  const handleDownloadPdf = async () => {
-    setIsExportingPdf(true);
+  const handleSavePdf = async () => {
+    setPdfBusyAction('save');
     try {
-      const filename = await exportRecipeToPdf(recipe, {
+      const res = await exportRecipeToPdf(recipe, {
         servings: activeServings,
         includeImage: pdfIncludeImage,
         includeComments: pdfIncludeComments,
+        fitOnePage: pdfFitOnePage,
       });
       setShowPdfModal(false);
-      onNotify(`PDF „${filename}“ wurde heruntergeladen!`);
+      onNotify(
+        res.savedPath
+          ? `PDF gespeichert unter ${res.savedPath}`
+          : `PDF „${res.filename}“ bereitgestellt!`
+      );
     } catch {
-      onNotify('PDF-Erstellung fehlgeschlagen. Nutze alternativ „Drucken / System-PDF“.');
+      onNotify('PDF-Erstellung fehlgeschlagen. Nutze alternativ „Druckdialog öffnen“.');
     } finally {
-      setIsExportingPdf(false);
+      setPdfBusyAction(null);
+    }
+  };
+
+  const handleSharePdf = async () => {
+    setPdfBusyAction('share');
+    try {
+      const res = await shareRecipeAsPdf(recipe, {
+        servings: activeServings,
+        includeImage: pdfIncludeImage,
+        includeComments: pdfIncludeComments,
+        fitOnePage: pdfFitOnePage,
+      });
+      setShowPdfModal(false);
+      onNotify(
+        res.mode === 'shared'
+          ? `PDF „${res.filename}“ zum Teilen geöffnet!`
+          : `PDF „${res.filename}“ heruntergeladen!`
+      );
+    } catch {
+      onNotify('PDF konnte nicht geteilt werden.');
+    } finally {
+      setPdfBusyAction(null);
     }
   };
 
@@ -709,7 +737,7 @@ export function RecipeDetail({
             aria-modal="true"
           >
             <div className="modal-header">
-              <h2 className="modal-title">Rezept als PDF drucken</h2>
+              <h2 className="modal-title">Rezept als PDF speichern &amp; teilen</h2>
               <button
                 type="button"
                 className="btn-icon"
@@ -722,9 +750,18 @@ export function RecipeDetail({
 
             <div className="modal-body">
               <p className="settings-desc">
-                Exportiert <strong>{recipe.title}</strong> für{' '}
-                <strong>{activeServings} Portionen</strong> im übersichtlichen A4-Kochbuchlayout.
+                Erstellt <strong>{recipe.title}</strong> ({activeServings} Portionen) im
+                2-spaltigen A4-Kochbuch-Layout mit Foto, Zutaten &amp; Schritten.
               </p>
+
+              <label className="toggle-label">
+                <input
+                  type="checkbox"
+                  checked={pdfFitOnePage}
+                  onChange={(e) => setPdfFitOnePage(e.target.checked)}
+                />
+                Kompakt auf 1 A4-Seite einpassen (empfohlen)
+              </label>
 
               <label className="toggle-label">
                 <input
@@ -732,7 +769,7 @@ export function RecipeDetail({
                   checked={pdfIncludeImage}
                   onChange={(e) => setPdfIncludeImage(e.target.checked)}
                 />
-                Titelbild mitdrucken
+                Titelbild mit einbinden
               </label>
 
               <label className="toggle-label">
@@ -749,18 +786,38 @@ export function RecipeDetail({
                   type="button"
                   className="btn btn-primary"
                   id="btn-download-recipe-pdf"
-                  disabled={isExportingPdf}
-                  onClick={handleDownloadPdf}
+                  disabled={pdfBusyAction !== null}
+                  onClick={handleSavePdf}
                 >
-                  {isExportingPdf ? (
+                  {pdfBusyAction === 'save' ? (
                     <>
                       <Loader2 size={16} className="spin" />
-                      PDF wird erstellt…
+                      PDF wird gespeichert…
                     </>
                   ) : (
                     <>
                       <Download size={16} />
-                      Direkt als PDF herunterladen
+                      Als 1-Seiten-PDF speichern
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  className="btn btn-sage"
+                  id="btn-share-recipe-pdf"
+                  disabled={pdfBusyAction !== null}
+                  onClick={handleSharePdf}
+                >
+                  {pdfBusyAction === 'share' ? (
+                    <>
+                      <Loader2 size={16} className="spin" />
+                      PDF wird vorbereitet…
+                    </>
+                  ) : (
+                    <>
+                      <Share2 size={16} />
+                      Als PDF teilen (WhatsApp, Mail, Drucken…)
                     </>
                   )}
                 </button>
@@ -772,7 +829,7 @@ export function RecipeDetail({
                   onClick={handleSystemPrint}
                 >
                   <Printer size={16} />
-                  Druckdialog öffnen / Als PDF drucken
+                  Druckdialog öffnen
                 </button>
               </div>
             </div>

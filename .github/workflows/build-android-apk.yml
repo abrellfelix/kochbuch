@@ -81,12 +81,12 @@ jobs:
             gh release upload "$TAG" "$APK" --clobber
           else
             gh release create "$TAG" "$APK" \
-              --title "Kochbuch ${TAG} (Android APK – feste Signatur)" \
-              --notes "Installierbare, fest signierte Android-Version von **Kochbuch ${TAG}**:
-          - **Ab jetzt direkte In-Place-Updates:** Fest mit eigenem Release-Keystore signiert – alle zukünftigen Updates lassen sich einfach direkt über die bestehende App installieren, ohne vorheriges Deinstallieren! *(Nur beim einmaligen Wechsel von v1.0.1 auf v1.0.2 bitte vorher kurz in Google Drive sichern und v1.0.1 ersetzen.)*
-          - **Intelligentes Titelbild beim Screenshot-Import:** Erkennt automatisch, ob im Screenshot ein echtes Gericht-/Kuchenfoto steckt, schneidet gezielt nur das Foto aus (oder lässt reine Text-Screenshots als Titelbild weg) – plus manueller **Bildausschnitt-Editor**!
-          - **Rezepte leicht löschen:** Prominenter Löschen-Button direkt oben in der Rezeptansicht und im Bearbeiten-Dialog mit sicherer Bestätigung.
+              --title "Kochbuch ${TAG} (Android APK)" \
+              --notes "Aktualisierte, fest signierte Android-Version **Kochbuch ${TAG}**:
+          - **Anschauliches 1-Seiten-Rezept-PDF:** Neues 2-spaltiges A4-Kochbuch-Layout mit gerahmtem Foto, abgesetzter Zutaten-Spalte, nummerierten Schritten und optionalen Notizen – passt sich automatisch für eine Seite an.
+          - **Als PDF speichern & als PDF teilen:** Einzelne Rezepte lassen sich direkt als PDF auf dem Handy speichern (\`Dokumente/Kochbuch/\`) oder sofort per WhatsApp, E-Mail & Co. als PDF teilen.
+          - **Nahtloses Update:** Einfach über \`v1.0.2\` drüberinstallieren – alle Rezepte & Einstellungen bleiben erhalten!
 
-          ### Installation auf Android
-          **${APK}** herunterladen, antippen und **Installieren / Aktualisieren** wählen."
+          ### Update auf Android
+          **${APK}** herunterladen, antippen und **Aktualisieren** wählen."
           fi

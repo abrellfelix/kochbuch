@@ -2,15 +2,33 @@ import { Capacitor } from '@capacitor/core';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 
+function base64ToBlob(base64Data: string, mimeType: string): Blob {
+  const binary = atob(base64Data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mimeType });
+}
+
+function triggerWebBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 /**
- * Saves a base64 binary file (e.g. PDF) on native Android via Cache + Android Share/Print sheet,
- * or triggers a standard browser download on Web.
+ * Shares a generated PDF file via Android's native Share sheet (WhatsApp, E-Mail, Drive, Print)
+ * or Web Share API (with automatic download fallback on browsers that don't support file sharing).
  */
-export async function saveOrSharePdfBase64(
+export async function sharePdfBase64(
   filename: string,
   base64Data: string,
   title: string
-): Promise<void> {
+): Promise<'shared' | 'downloaded'> {
   if (Capacitor.isNativePlatform()) {
     const written = await Filesystem.writeFile({
       path: filename,
@@ -19,26 +37,80 @@ export async function saveOrSharePdfBase64(
     });
     await Share.share({
       title,
-      text: `${title} (PDF aus Kochbuch)`,
+      text: `${title} – Rezept als PDF aus Kochbuch`,
       files: [written.uri],
-      dialogTitle: 'PDF drucken, speichern oder teilen',
+      dialogTitle: 'Rezept-PDF teilen oder drucken',
     });
-    return;
+    return 'shared';
   }
 
-  // Standard Web download fallback
-  const binary = atob(base64Data);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
+  const blob = base64ToBlob(base64Data, 'application/pdf');
+  const file = new File([blob], filename, { type: 'application/pdf' });
+  if (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.canShare === 'function' &&
+    typeof navigator.share === 'function' &&
+    navigator.canShare({ files: [file] })
+  ) {
+    try {
+      await navigator.share({
+        title,
+        text: `${title} – Rezept als PDF`,
+        files: [file],
+      });
+      return 'shared';
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        return 'shared';
+      }
+    }
   }
-  const blob = new Blob([bytes], { type: 'application/pdf' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+
+  triggerWebBlobDownload(blob, filename);
+  return 'downloaded';
+}
+
+/**
+ * Saves a PDF directly onto the user's device:
+ * - On native Android APK: writes into Dokumente/Kochbuch/<filename> (falls back to Share/Save sheet if blocked).
+ * - On Web: downloads the PDF directly into Downloads.
+ */
+export async function savePdfToDeviceBase64(
+  filename: string,
+  base64Data: string,
+  title: string
+): Promise<{ savedPath?: string; usedShareSheet: boolean }> {
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const targetPath = `Kochbuch/${filename}`;
+      await Filesystem.writeFile({
+        path: targetPath,
+        data: base64Data,
+        directory: Directory.Documents,
+        recursive: true,
+      });
+      return { savedPath: `Dokumente/Kochbuch/${filename}`, usedShareSheet: false };
+    } catch {
+      // Fallback to native Android Share/Save sheet if scoped storage blocks Documents
+      await sharePdfBase64(filename, base64Data, title);
+      return { usedShareSheet: true };
+    }
+  }
+
+  const blob = base64ToBlob(base64Data, 'application/pdf');
+  triggerWebBlobDownload(blob, filename);
+  return { savedPath: filename, usedShareSheet: false };
+}
+
+/**
+ * Backwards-compatible alias used by full cookbook PDF export.
+ */
+export async function saveOrSharePdfBase64(
+  filename: string,
+  base64Data: string,
+  title: string
+): Promise<void> {
+  await sharePdfBase64(filename, base64Data, title);
 }
 
 /**
@@ -66,12 +138,7 @@ export async function saveOrShareJsonFile(
   }
 
   const blob = new Blob([jsonContent], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  triggerWebBlobDownload(blob, filename);
 }
 
 export function canUseNativeShare(): boolean {

@@ -3,14 +3,17 @@ import {
   Check,
   Copy,
   Download,
+  FileDown,
   FileText,
   Link2,
+  Loader2,
   MessageCircle,
   Share2,
   X,
 } from 'lucide-react';
 import type { Recipe } from '../types/recipe';
 import { canUseNativeShare, shareTextNative } from '../utils/nativeFiles';
+import { exportRecipeToPdf, shareRecipeAsPdf } from '../utils/pdfExporter';
 import {
   createRecipeShareUrl,
   downloadRecipeAsJsonFile,
@@ -32,6 +35,7 @@ export function ShareRecipeModal({
 }: ShareRecipeModalProps) {
   const [includeComments, setIncludeComments] = useState(recipe.comments.length > 0);
   const [copiedTarget, setCopiedTarget] = useState<'link' | 'text' | null>(null);
+  const [pdfActionLoading, setPdfActionLoading] = useState<'share' | 'save' | null>(null);
 
   const activeServings = servings || recipe.servings || 4;
   const shareUrl = createRecipeShareUrl(recipe, { includeComments });
@@ -56,6 +60,48 @@ export function ShareRecipeModal({
       setTimeout(() => setCopiedTarget((curr) => (curr === target ? null : curr)), 2200);
     } catch {
       onNotify('Kopieren fehlgeschlagen – bitte manuell aus der Vorschau markieren.');
+    }
+  };
+
+  const handleSharePdf = async () => {
+    setPdfActionLoading('share');
+    try {
+      const res = await shareRecipeAsPdf(recipe, {
+        servings: activeServings,
+        includeImage: true,
+        includeComments,
+        fitOnePage: true,
+      });
+      onNotify(
+        res.mode === 'shared'
+          ? `1-Seiten-PDF „${res.filename}“ zum Teilen geöffnet!`
+          : `1-Seiten-PDF „${res.filename}“ heruntergeladen!`
+      );
+    } catch {
+      onNotify('PDF konnte nicht erstellt werden.');
+    } finally {
+      setPdfActionLoading(null);
+    }
+  };
+
+  const handleSavePdf = async () => {
+    setPdfActionLoading('save');
+    try {
+      const res = await exportRecipeToPdf(recipe, {
+        servings: activeServings,
+        includeImage: true,
+        includeComments,
+        fitOnePage: true,
+      });
+      onNotify(
+        res.savedPath
+          ? `PDF gespeichert unter ${res.savedPath}`
+          : `1-Seiten-PDF „${res.filename}“ bereitgestellt!`
+      );
+    } catch {
+      onNotify('PDF konnte nicht gespeichert werden.');
+    } finally {
+      setPdfActionLoading(null);
     }
   };
 
@@ -96,7 +142,7 @@ export function ShareRecipeModal({
         aria-label="Rezept teilen"
       >
         <div className="modal-header">
-          <h2 className="modal-title">Rezept teilen</h2>
+          <h2 className="modal-title">Rezept teilen &amp; als PDF</h2>
           <button type="button" className="btn-icon" onClick={onClose} aria-label="Schließen">
             <X size={18} />
           </button>
@@ -106,8 +152,8 @@ export function ShareRecipeModal({
           <div>
             <strong style={{ fontSize: '1.02rem' }}>{recipe.title}</strong>
             <p className="settings-desc" style={{ marginTop: 2 }}>
-              Teile dieses Rezept komplett ohne Server – als Direkt-Import-Link für Kochbuch, als
-              lesbaren Chat-Text für WhatsApp/Signal oder als Datei inkl. Foto.
+              Teile dieses Rezept als anschauliches <strong>1-Seiten-PDF</strong> (mit Foto &amp;
+              Zutaten), als Direkt-Import-Link für Kochbuch oder als Chat-Text.
             </p>
           </div>
 
@@ -119,26 +165,67 @@ export function ShareRecipeModal({
                 checked={includeComments}
                 onChange={(e) => setIncludeComments(e.target.checked)}
               />
-              Eigene Kommentare &amp; Notizen mit teilen ({recipe.comments.length})
+              Eigene Kommentare &amp; Notizen einschließen ({recipe.comments.length})
             </label>
           )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+            {/* Prominent 1-Page PDF Share & Save */}
+            <button
+              type="button"
+              className="btn btn-primary"
+              id="btn-share-as-pdf"
+              disabled={pdfActionLoading !== null}
+              onClick={handleSharePdf}
+            >
+              {pdfActionLoading === 'share' ? (
+                <>
+                  <Loader2 size={16} className="spin" />
+                  1-Seiten-PDF wird erstellt…
+                </>
+              ) : (
+                <>
+                  <FileDown size={16} />
+                  Als 1-Seiten-PDF teilen (WhatsApp, Mail, Drucken…)
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-sage"
+              id="btn-save-as-pdf"
+              disabled={pdfActionLoading !== null}
+              onClick={handleSavePdf}
+            >
+              {pdfActionLoading === 'save' ? (
+                <>
+                  <Loader2 size={16} className="spin" />
+                  PDF wird gespeichert…
+                </>
+              ) : (
+                <>
+                  <Download size={16} />
+                  Als 1-Seiten-PDF auf dem Handy speichern
+                </>
+              )}
+            </button>
+
             {canNativeShare && (
               <button
                 type="button"
-                className="btn btn-primary"
+                className="btn btn-secondary"
                 id="btn-share-native"
                 onClick={handleNativeShare}
               >
                 <Share2 size={16} />
-                Über Handy teilen (WhatsApp, AirDrop, E-Mail…)
+                Als Text &amp; Link teilen (WhatsApp, Signal, Mail…)
               </button>
             )}
 
             <button
               type="button"
-              className={`btn ${canNativeShare ? 'btn-sage' : 'btn-primary'}`}
+              className="btn btn-secondary"
               id="btn-share-copy-link"
               onClick={() =>
                 copyToClipboard(
