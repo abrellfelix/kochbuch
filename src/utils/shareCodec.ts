@@ -1,4 +1,6 @@
+import { Capacitor } from '@capacitor/core';
 import type { Recipe } from '../types/recipe';
+import { saveOrShareJsonFile } from './nativeFiles';
 import { scaleAmount } from './recipeParser';
 import { sanitizeRecipe } from './security';
 
@@ -124,10 +126,11 @@ export function createRecipeShareUrl(
     binary += String.fromCharCode(bytes[i]);
   }
   const base64url = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const isNative = Capacitor.isNativePlatform();
   const baseUrl =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}${window.location.pathname}`
-      : 'https://kuechenbuch.local/';
+    isNative || typeof window === 'undefined' || window.location.hostname === 'localhost'
+      ? 'https://abrellfelix.github.io/kochbuch/'
+      : `${window.location.origin}${window.location.pathname}`;
   return `${baseUrl}#rezept=${base64url}`;
 }
 
@@ -197,14 +200,15 @@ export function formatRecipeAsShareText(
   return lines.join('\n');
 }
 
-export function downloadRecipeAsJsonFile(recipe: Recipe, includeComments = true): string {
+export async function downloadRecipeAsJsonFile(
+  recipe: Recipe,
+  includeComments = true
+): Promise<string> {
   const payload: Recipe = {
     ...recipe,
     comments: includeComments ? recipe.comments : [],
   };
   const json = createExportJson([payload]);
-  const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
   const slug =
     recipe.title
       .toLowerCase()
@@ -216,10 +220,6 @@ export function downloadRecipeAsJsonFile(recipe: Recipe, includeComments = true)
       .replace(/^-|-$/g, '')
       .slice(0, 50) || 'rezept';
   const filename = `rezept-${slug}.json`;
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  await saveOrShareJsonFile(filename, json, recipe.title);
   return filename;
 }

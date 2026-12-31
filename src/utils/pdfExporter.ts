@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import type { Recipe } from '../types/recipe';
+import { saveOrSharePdfBase64 } from './nativeFiles';
 import { scaleAmount } from './recipeParser';
 
 export interface PdfExportOptions {
@@ -253,8 +254,14 @@ async function renderRecipeToDoc(
   doc.text('Kochbuch', pageWidth - margin, footerY, { align: 'right' });
 }
 
+function docToRawBase64(doc: jsPDF): string {
+  const dataUri = doc.output('datauristring');
+  const idx = dataUri.indexOf(',');
+  return idx >= 0 ? dataUri.slice(idx + 1) : dataUri;
+}
+
 /**
- * Downloads a single recipe as a clean A4 PDF file.
+ * Downloads (Web) or opens native Android Print/Save/Share sheet (APK) for a single recipe PDF.
  */
 export async function exportRecipeToPdf(
   recipe: Recipe,
@@ -263,12 +270,12 @@ export async function exportRecipeToPdf(
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   await renderRecipeToDoc(doc, recipe, options, true);
   const filename = `${sanitizeFilename(recipe.title)}.pdf`;
-  doc.save(filename);
+  await saveOrSharePdfBase64(filename, docToRawBase64(doc), recipe.title);
   return filename;
 }
 
 /**
- * Downloads the entire cookbook (or filtered list) as a multi-page A4 PDF with cover & table of contents.
+ * Downloads (Web) or opens native Android Share/Print sheet (APK) for the entire cookbook PDF.
  */
 export async function exportCookbookToPdf(
   recipes: Recipe[],
@@ -353,6 +360,6 @@ export async function exportCookbookToPdf(
   }
 
   const filename = `kochbuch-${new Date().toISOString().slice(0, 10)}.pdf`;
-  doc.save(filename);
+  await saveOrSharePdfBase64(filename, docToRawBase64(doc), 'Mein Kochbuch');
   return filename;
 }

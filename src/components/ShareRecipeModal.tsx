@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Recipe } from '../types/recipe';
+import { canUseNativeShare, shareTextNative } from '../utils/nativeFiles';
 import {
   createRecipeShareUrl,
   downloadRecipeAsJsonFile,
@@ -45,7 +46,7 @@ export function ShareRecipeModal({
     includeImportLink: true,
   });
 
-  const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+  const canNativeShare = canUseNativeShare();
 
   const copyToClipboard = async (text: string, target: 'link' | 'text', successMsg: string) => {
     try {
@@ -60,7 +61,7 @@ export function ShareRecipeModal({
 
   const handleNativeShare = async () => {
     try {
-      await navigator.share({
+      await shareTextNative({
         title: recipe.title,
         text: shareTextPlain,
         url: shareUrl,
@@ -75,9 +76,13 @@ export function ShareRecipeModal({
     window.open(`https://wa.me/?text=${waText}`, '_blank', 'noopener,noreferrer');
   };
 
-  const handleDownloadJson = () => {
-    const filename = downloadRecipeAsJsonFile(recipe, includeComments);
-    onNotify(`Rezept-Datei „${filename}“ heruntergeladen (inkl. Foto).`);
+  const handleDownloadJson = async () => {
+    try {
+      const filename = await downloadRecipeAsJsonFile(recipe, includeComments);
+      onNotify(`Rezept-Datei „${filename}“ bereitgestellt (inkl. Foto).`);
+    } catch {
+      onNotify('Rezept-Datei konnte nicht erstellt werden.');
+    }
   };
 
   return (

@@ -26,6 +26,7 @@ import {
   testAiConnection,
 } from '../utils/aiAssistant';
 import type { DriveSession } from '../utils/googleDriveSync';
+import { saveOrShareJsonFile } from '../utils/nativeFiles';
 import { exportCookbookToPdf } from '../utils/pdfExporter';
 import { createExportJson, parseImportJson } from '../utils/shareCodec';
 
@@ -105,16 +106,15 @@ export function SettingsShareView({
     }
   };
 
-  const handleExportAll = () => {
-    const json = createExportJson(recipes);
-    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `kochbuch-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    onNotify(`Kochbuch mit ${recipes.length} Rezepten exportiert.`);
+  const handleExportAll = async () => {
+    try {
+      const json = createExportJson(recipes);
+      const filename = `kochbuch-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      await saveOrShareJsonFile(filename, json, 'Kochbuch Backup');
+      onNotify(`Kochbuch mit ${recipes.length} Rezepten exportiert.`);
+    } catch {
+      onNotify('Backup konnte nicht exportiert werden.');
+    }
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
