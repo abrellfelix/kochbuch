@@ -1,0 +1,205 @@
+import { describe, expect, it } from 'vitest';
+import { SEED_RECIPES } from '../../data/seedRecipes';
+import {
+  doesIngredientMatchQuery,
+  matchRecipesByIngredients,
+} from '../ingredientMatcher';
+import {
+  parseIngredientLine,
+  parseJsonLdRecipe,
+  parseRawRecipeText,
+  scaleAmount,
+} from '../recipeParser';
+import {
+  createExportJson,
+  createRecipeShareUrl,
+  decodeSharedRecipeFromHash,
+  formatRecipeAsShareText,
+  mergeRecipes,
+} from '../shareCodec';
+import {
+  sanitizeRecipe,
+  sanitizeSafeHttpUrl,
+  sanitizeSafeImageUrl,
+} from '../security';
+// @ts-expect-error ESM helper without d.ts
+import { isPrivateOrReservedIp, isSafePublicUrlSyntax } from '../../../server/recipeExtractor.mjs';
+
+describe('recipeParser', () => {
+  it('parses German ingredient lines with units and notes', () => {
+    const ing = parseIngredientLine('400 g Cherrytomaten (halbiert)');
+    expect(ing.amount).toBe('400');
+    expect(ing.unit).toBe('g');
+    expect(ing.name).toBe('Cherrytomaten');
+    expect(ing.note).toBe('halbiert');
+
+    const frac = parseIngredientLine('1½ TL Zimt');
+    expect(frac.amount).toBe('1,5');
+    expect(frac.unit).toBe('TL');
+    expect(frac.name).toBe('Zimt');
+  });
+
+  it('scales quantities accurately for portion recalculation', () => {
+    expect(scaleAmount('400', 0.5)).toBe('200');
+    expect(scaleAmount('1,5', 2)).toBe('3');
+    expect(scaleAmount('1/2', 3)).toBe('1,5');
+    expect(scaleAmount('2-3', 2)).toBe('4–6');
+  });
+
+  it('parses raw pasted or OCR recipe text into unified draft with cluster & mode', () => {
+    const raw = `Schnelle Schoko-Muffins
+Für 12 Portionen · Backzeit: 22 Min.
+
+Zutaten:
+250 g Weizenmehl
+120 g Zucker
+2 Stück Eier
+100 ml Milch
+80 g Butter
+2 TL Backpulver
+
+Zubereitung:
+1. Ofen auf 180 °C vorheizen.
+2. Alle Zutaten kurz zu einem glatten Teig verrühren und 22 Minuten backen.`;
+
+    const draft = parseRawRecipeText(raw, 'screenshot');
+    expect(draft.title).toBe('Schnelle Schoko-Muffins');
+    expect(draft.mode).toBe('backen');
+    expect(draft.cluster).toBe('Backen & Kuchen');
+    expect(draft.servings).toBe(12);
+    expect(draft.ingredients.length).toBe(6);
+    expect(draft.steps.length).toBe(2);
+  });
+
+  it('extracts Schema.org JSON-LD recipe objects cleanly', () => {
+    const draft = parseJsonLdRecipe(
+      {
+        '@type': 'Recipe',
+        name: 'Klassische Spaghetti Carbonara',
+        recipeYield: '4 Portionen',
+        prepTime: 'PT10M',
+        cookTime: 'PT15M',
+        recipeIngredient: ['400 g Spaghetti', '4 Stück Eier', '100 g Parmesan'],
+        recipeInstructions: [
+          { '@type': 'HowToStep', text: 'Spaghetti in Salzwasser kochen.' },
+          { '@type': 'HowToStep', text: 'Eier mit Parmesan verquirlen und unterheben.' },
+        ],
+      },
+      'https://example.org/carbonara'
+    );
+
+    expect(draft.title).toBe('Klassische Spaghetti Carbonara');
+    expect(draft.cluster).toBe('Pasta & Reis');
+    expect(draft.mode).toBe('kochen');
+    expect(draft.prepMinutes).toBe(10);
+    expect(draft.cookMinutes).toBe(15);
+    expect(draft.ingredients).toHaveLength(3);
+    expect(draft.steps).toHaveLength(2);
+    expect(draft.sourceLabel).toBe('example.org');
+  });
+});
+
+describe('ingredientMatcher (Rückwärtssuche)', () => {
+  it('matches German singular/plural & culinary variants without short-word false positives', () => {
+    expect(doesIngredientMatchQuery('Cherrytomaten', 'Tomate')).toBe(true);
+    expect(doesIngredientMatchQuery('Weizenmehl', 'Mehl')).toBe(true);
+    expect(doesIngredientMatchQuery('Eier', 'Ei')).toBe(true);
+    expect(doesIngredientMatchQuery('Basmatireis', 'Ei')).toBe(false);
+    expect(doesIngredientMatchQuery('Äpfel', 'Apfel')).toBe(true);
+  });
+
+  it('ranks 100% doable recipes at the top using pantry staples', () => {
+    const have = ['Weizenmehl', 'Butter', 'Ei', 'Backpulver', 'Äpfel', 'Zimt', 'Zitronensaft'];
+    const results = matchRecipesByIngredients(SEED_RECIPES, have, {
+      assumePantryStaples: true,
+      pantryStaples: ['Salz', 'Pfeffer', 'Zucker', 'Wasser', 'Olivenöl'],
+      modeFilter: 'backen',
+    });
+
+    expect(results.length).toBeGreaterThan(0);
+    expect(results[0].recipe.id).toBe('seed-apfel-streusel');
+    expect(results[0].canMakeNow).toBe(true);
+    expect(results[0].matchPercent).toBe(100);
+    expect(results[0].missingIngredients).toHaveLength(0);
+  });
+});
+
+describe('shareCodec', () => {
+  it('merges imported cookbooks and preserves unique comments from both sides', () => {
+    const original = SEED_RECIPES[0];
+    const incoming = {
+      ...original,
+      comments: [
+        {
+          id: 'cmt-partner',
+          author: 'Partner',
+          tag: 'tipp' as const,
+          text: 'Mit frischem Rucola ebenfalls super!',
+          createdAt: '2026-12-29T12:00:00.000Z',
+        },
+      ],
+    };
+
+    const { merged, updatedCount } = mergeRecipes([original], [incoming]);
+    expect(updatedCount).toBe(1);
+    expect(merged[0].comments.some((c) => c.id === 'cmt-partner')).toBe(true);
+    expect(merged[0].comments.some((c) => c.id === original.comments[0].id)).toBe(true);
+  });
+
+  it('encodes and decodes share links cleanly with optional comment privacy toggle', () => {
+    const recipe = SEED_RECIPES[0];
+    const urlWithoutComments = createRecipeShareUrl(recipe, { includeComments: false });
+    const hash = urlWithoutComments.slice(urlWithoutComments.indexOf('#'));
+    const decoded = decodeSharedRecipeFromHash(hash);
+
+    expect(decoded).not.toBeNull();
+    expect(decoded?.title).toBe(recipe.title);
+    expect(decoded?.comments).toHaveLength(0);
+
+    const text = formatRecipeAsShareText(recipe, { servings: 2, includeComments: false });
+    expect(text).toContain(recipe.title);
+    expect(text).toContain('2 Portionen');
+    expect(text).toContain('200 g Rigatoni Pasta');
+  });
+
+  it('never leaks API keys in cookbook JSON exports', () => {
+    const exported = createExportJson(SEED_RECIPES);
+    expect(exported).not.toContain('byokApiKey');
+    expect(exported).not.toContain('googleDriveClientId');
+  });
+});
+
+describe('security hardening', () => {
+  it('blocks javascript:, data:image/svg+xml, and other unsafe URLs in recipes', () => {
+    expect(sanitizeSafeHttpUrl('javascript:alert(1)')).toBeUndefined();
+    expect(sanitizeSafeHttpUrl('https://example.de/rezept')).toBe('https://example.de/rezept');
+
+    expect(sanitizeSafeImageUrl('data:image/svg+xml;base64,PHN2Zz4=')).toBeUndefined();
+    expect(sanitizeSafeImageUrl('/images/pasta_tomate.jpg')).toBe('/images/pasta_tomate.jpg');
+    expect(sanitizeSafeImageUrl('data:image/jpeg;base64,/9j/4AAQ')).toBe('data:image/jpeg;base64,/9j/4AAQ');
+
+    const sanitized = sanitizeRecipe({
+      title: 'Testrezept',
+      sourceUrl: 'javascript:alert(document.cookie)',
+      imageUrl: 'data:image/svg+xml;base64,PHN2Zz4=',
+      ingredients: [{ name: 'Mehl', amount: '100', unit: 'g' }],
+      steps: ['Verrühren'],
+    });
+    expect(sanitized?.sourceUrl).toBeUndefined();
+    expect(sanitized?.imageUrl).toBeUndefined();
+  });
+
+  it('blocks private, loopback, link-local, and IPv4-mapped IPv6 addresses against SSRF', () => {
+    expect(isPrivateOrReservedIp('127.0.0.1')).toBe(true);
+    expect(isPrivateOrReservedIp('10.0.0.1')).toBe(true);
+    expect(isPrivateOrReservedIp('169.254.169.254')).toBe(true);
+    expect(isPrivateOrReservedIp('192.168.1.20')).toBe(true);
+    expect(isPrivateOrReservedIp('::1')).toBe(true);
+    expect(isPrivateOrReservedIp('::ffff:127.0.0.1')).toBe(true);
+    expect(isPrivateOrReservedIp('93.184.216.34')).toBe(false);
+
+    expect(isSafePublicUrlSyntax('http://localhost:8080/secret')).toBe(false);
+    expect(isSafePublicUrlSyntax('file:///etc/passwd')).toBe(false);
+    expect(isSafePublicUrlSyntax('https://www.chefkoch.de/rezepte/123')).toBe(true);
+  });
+});

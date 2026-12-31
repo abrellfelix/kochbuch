@@ -1,0 +1,224 @@
+import { useState } from 'react';
+import {
+  Check,
+  Copy,
+  Download,
+  FileText,
+  Link2,
+  MessageCircle,
+  Share2,
+  X,
+} from 'lucide-react';
+import type { Recipe } from '../types/recipe';
+import {
+  createRecipeShareUrl,
+  downloadRecipeAsJsonFile,
+  formatRecipeAsShareText,
+} from '../utils/shareCodec';
+
+interface ShareRecipeModalProps {
+  recipe: Recipe;
+  servings?: number;
+  onClose: () => void;
+  onNotify: (msg: string) => void;
+}
+
+export function ShareRecipeModal({
+  recipe,
+  servings,
+  onClose,
+  onNotify,
+}: ShareRecipeModalProps) {
+  const [includeComments, setIncludeComments] = useState(recipe.comments.length > 0);
+  const [copiedTarget, setCopiedTarget] = useState<'link' | 'text' | null>(null);
+
+  const activeServings = servings || recipe.servings || 4;
+  const shareUrl = createRecipeShareUrl(recipe, { includeComments });
+  const shareTextPlain = formatRecipeAsShareText(recipe, {
+    servings: activeServings,
+    includeComments,
+    includeImportLink: false,
+  });
+  const shareTextWithLink = formatRecipeAsShareText(recipe, {
+    servings: activeServings,
+    includeComments,
+    includeImportLink: true,
+  });
+
+  const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
+  const copyToClipboard = async (text: string, target: 'link' | 'text', successMsg: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedTarget(target);
+      onNotify(successMsg);
+      setTimeout(() => setCopiedTarget((curr) => (curr === target ? null : curr)), 2200);
+    } catch {
+      onNotify('Kopieren fehlgeschlagen – bitte manuell aus der Vorschau markieren.');
+    }
+  };
+
+  const handleNativeShare = async () => {
+    try {
+      await navigator.share({
+        title: recipe.title,
+        text: shareTextPlain,
+        url: shareUrl,
+      });
+    } catch {
+      // User dismissed native share sheet
+    }
+  };
+
+  const handleWhatsAppShare = () => {
+    const waText = encodeURIComponent(shareTextPlain);
+    window.open(`https://wa.me/?text=${waText}`, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleDownloadJson = () => {
+    const filename = downloadRecipeAsJsonFile(recipe, includeComments);
+    onNotify(`Rezept-Datei „${filename}“ heruntergeladen (inkl. Foto).`);
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div
+        className="modal-sheet"
+        style={{ maxWidth: 520 }}
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Rezept teilen"
+      >
+        <div className="modal-header">
+          <h2 className="modal-title">Rezept teilen</h2>
+          <button type="button" className="btn-icon" onClick={onClose} aria-label="Schließen">
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="modal-body">
+          <div>
+            <strong style={{ fontSize: '1.02rem' }}>{recipe.title}</strong>
+            <p className="settings-desc" style={{ marginTop: 2 }}>
+              Teile dieses Rezept komplett ohne Server – als Direkt-Import-Link für Kochbuch, als
+              lesbaren Chat-Text für WhatsApp/Signal oder als Datei inkl. Foto.
+            </p>
+          </div>
+
+          {recipe.comments.length > 0 && (
+            <label className="toggle-label">
+              <input
+                type="checkbox"
+                id="checkbox-share-comments"
+                checked={includeComments}
+                onChange={(e) => setIncludeComments(e.target.checked)}
+              />
+              Eigene Kommentare &amp; Notizen mit teilen ({recipe.comments.length})
+            </label>
+          )}
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+            {canNativeShare && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                id="btn-share-native"
+                onClick={handleNativeShare}
+              >
+                <Share2 size={16} />
+                Über Handy teilen (WhatsApp, AirDrop, E-Mail…)
+              </button>
+            )}
+
+            <button
+              type="button"
+              className={`btn ${canNativeShare ? 'btn-sage' : 'btn-primary'}`}
+              id="btn-share-copy-link"
+              onClick={() =>
+                copyToClipboard(
+                  shareUrl,
+                  'link',
+                  'Import-Link kopiert! Empfänger können das Rezept mit 1 Klick übernehmen.'
+                )
+              }
+            >
+              {copiedTarget === 'link' ? <Check size={16} /> : <Link2 size={16} />}
+              {copiedTarget === 'link'
+                ? 'Import-Link kopiert!'
+                : 'Direkt-Import-Link für Kochbuch kopieren'}
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-secondary"
+              id="btn-share-copy-text"
+              onClick={() =>
+                copyToClipboard(
+                  shareTextWithLink,
+                  'text',
+                  'Formatiertes Rezept für WhatsApp/Chat kopiert!'
+                )
+              }
+            >
+              {copiedTarget === 'text' ? <Check size={16} /> : <FileText size={16} />}
+              {copiedTarget === 'text'
+                ? 'Rezept-Text kopiert!'
+                : 'Als formatierten Chat-Text kopieren'}
+            </button>
+
+            <div className="form-grid-2">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                id="btn-share-whatsapp"
+                onClick={handleWhatsAppShare}
+              >
+                <MessageCircle size={15} />
+                In WhatsApp öffnen
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                id="btn-share-json-file"
+                onClick={handleDownloadJson}
+              >
+                <Download size={15} />
+                Datei (.json) inkl. Foto
+              </button>
+            </div>
+          </div>
+
+          <details className="details-guide">
+            <summary>Vorschau des geteilten Rezept-Texts</summary>
+            <pre
+              style={{
+                margin: '10px 0 0',
+                whiteSpace: 'pre-wrap',
+                fontFamily: 'inherit',
+                fontSize: '0.82rem',
+                lineHeight: 1.5,
+                maxHeight: 200,
+                overflowY: 'auto',
+              }}
+            >
+              {shareTextPlain}
+            </pre>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() =>
+                  copyToClipboard(shareTextPlain, 'text', 'Rezept-Text (ohne Link) kopiert!')
+                }
+              >
+                <Copy size={13} /> Nur Text kopieren
+              </button>
+            </div>
+          </details>
+        </div>
+      </div>
+    </div>
+  );
+}
