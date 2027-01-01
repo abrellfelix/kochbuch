@@ -2337,6 +2337,106 @@ button {
   }
 }
 
+/* Ingredient Subcategories (Zwischenkategorien) */
+.ingredient-groups-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ingredient-group-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ingredient-group-heading {
+  margin: 0;
+  padding-bottom: 4px;
+  border-bottom: 1px dashed var(--border-soft);
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--accent-terracotta);
+}
+
+.detail-view.zoom-85 .ingredient-groups-wrap {
+  gap: 10px;
+}
+.detail-view.zoom-72 .ingredient-groups-wrap {
+  gap: 8px;
+}
+.detail-view.zoom-72 .ingredient-group-heading {
+  font-size: 0.71rem;
+  padding-bottom: 2px;
+}
+.detail-view.zoom-60 .ingredient-groups-wrap {
+  gap: 5px;
+}
+.detail-view.zoom-60 .ingredient-group-heading {
+  font-size: 0.65rem;
+  padding-bottom: 1px;
+}
+
+.overview-group-header {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+  padding: 2px 2px 3px;
+  border-bottom: 1px dashed var(--border-strong);
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--accent-terracotta);
+}
+
+.overview-group-header:first-child {
+  margin-top: 0;
+}
+
+.overview-ingredient-grid.is-ultra-compact .overview-group-header {
+  font-size: 0.66rem;
+  margin-top: 3px;
+  padding-bottom: 2px;
+}
+
+.ingredient-section-editor-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-page);
+  border: 1px solid var(--border-soft);
+}
+
+.ingredient-section-editor-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ingredient-section-title-input {
+  flex: 1;
+  min-width: 0;
+  font-weight: 700;
+  color: var(--accent-terracotta);
+  background: var(--bg-surface);
+}
+
+.section-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.section-preset-chip {
+  padding: 3px 8px !important;
+  font-size: 0.73rem !important;
+}
+
 /* Editorial Print / PDF Stylesheet */
 @media print {
   @page {

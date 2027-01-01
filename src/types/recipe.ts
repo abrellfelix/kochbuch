@@ -12,6 +12,7 @@ export interface Ingredient {
   unit: string;
   name: string;
   note?: string;
+  group?: string;
 }
 
 export interface RecipeComment {

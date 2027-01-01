@@ -5,6 +5,7 @@ import {
   matchRecipesByIngredients,
 } from '../ingredientMatcher';
 import {
+  groupIngredients,
   parseIngredientLine,
   parseJsonLdRecipe,
   parseRawRecipeText,
@@ -212,5 +213,103 @@ describe('security hardening', () => {
     const clamped = normalizePhotoBox({ x: 800, y: 700, w: 500, h: 600 });
     expect(clamped.x + clamped.w).toBeLessThanOrEqual(1000);
     expect(clamped.y + clamped.h).toBeLessThanOrEqual(1000);
+  });
+});
+
+describe('ingredient subcategories (Zwischenkategorien)', () => {
+  it('extracts ingredient group headers from raw recipe text', () => {
+    const raw = `Omas Apfelstrudel
+Für 6 Portionen
+
+Zutaten:
+Für den Teig:
+250 g Weizenmehl
+1 Ei
+
+Für die Füllung
+600 g Äpfel
+50 g Zucker
+
+Zubereitung:
+1. Teig kneten und ruhen lassen.
+2. Mit Äpfeln füllen und backen.`;
+
+    const draft = parseRawRecipeText(raw, 'text');
+    expect(draft.ingredients).toHaveLength(4);
+    expect(draft.ingredients[0].group).toBe('Für den Teig');
+    expect(draft.ingredients[1].group).toBe('Für den Teig');
+    expect(draft.ingredients[2].group).toBe('Für die Füllung');
+    expect(draft.ingredients[3].group).toBe('Für die Füllung');
+  });
+
+  it('extracts embedded group headers from Schema.org JSON-LD recipeIngredient', () => {
+    const draft = parseJsonLdRecipe({
+      '@type': 'Recipe',
+      name: 'Streuselkuchen',
+      recipeIngredient: [
+        'Boden:',
+        '200 g Mehl',
+        '100 g Butter',
+        'Für die Streusel:',
+        '150 g Mehl',
+        '80 g Zucker',
+      ],
+      recipeInstructions: ['Alles schichten und backen.'],
+    });
+    expect(draft.ingredients).toHaveLength(4);
+    expect(draft.ingredients[0].group).toBe('Boden');
+    expect(draft.ingredients[1].group).toBe('Boden');
+    expect(draft.ingredients[2].group).toBe('Für die Streusel');
+    expect(draft.ingredients[3].group).toBe('Für die Streusel');
+  });
+
+  it('groups consecutive ingredients while preserving order and handling ungrouped lists', () => {
+    expect(groupIngredients([])).toEqual([]);
+    const flat = groupIngredients([
+      { id: '1', amount: '100', unit: 'g', name: 'Mehl' },
+      { id: '2', amount: '50', unit: 'g', name: 'Zucker' },
+    ]);
+    expect(flat).toHaveLength(1);
+    expect(flat[0].group).toBe('');
+    expect(flat[0].items).toHaveLength(2);
+
+    const grouped = groupIngredients([
+      { id: '1', amount: '200', unit: 'g', name: 'Mehl', group: 'Für den Teig' },
+      { id: '2', amount: '1', unit: 'Stück', name: 'Ei', group: 'Für den Teig' },
+      { id: '3', amount: '300', unit: 'g', name: 'Quark', group: 'Für die Füllung' },
+    ]);
+    expect(grouped).toHaveLength(2);
+    expect(grouped[0].group).toBe('Für den Teig');
+    expect(grouped[0].items.map((i) => i.name)).toEqual(['Mehl', 'Ei']);
+    expect(grouped[1].group).toBe('Für die Füllung');
+    expect(grouped[1].items.map((i) => i.name)).toEqual(['Quark']);
+  });
+
+  it('preserves and clamps ingredient group names during sanitization', () => {
+    const longGroup = 'K'.repeat(90);
+    const sanitized = sanitizeRecipe({
+      title: 'Käsekuchen',
+      ingredients: [
+        { name: 'Mehl', amount: '200', unit: 'g', group: 'Für den Teig' },
+        { name: 'Quark', amount: '500', unit: 'g', group: longGroup },
+      ],
+      steps: ['Backen'],
+    });
+    expect(sanitized?.ingredients[0].group).toBe('Für den Teig');
+    expect(sanitized?.ingredients[1].group).toHaveLength(60);
+  });
+
+  it('formats grouped ingredient headers cleanly in share text', () => {
+    const text = formatRecipeAsShareText({
+      ...SEED_RECIPES[0],
+      title: 'Apfelkuchen',
+      servings: 4,
+      ingredients: [
+        { id: '1', amount: '200', unit: 'g', name: 'Mehl', group: 'Für den Teig' },
+        { id: '2', amount: '400', unit: 'g', name: 'Äpfel', group: 'Für die Füllung' },
+      ],
+    });
+    expect(text).toContain('Für den Teig:\n• 200 g Mehl');
+    expect(text).toContain('Für die Füllung:\n• 400 g Äpfel');
   });
 });

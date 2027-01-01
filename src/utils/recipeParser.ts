@@ -262,6 +262,85 @@ export function inferClusterAndMode(
   return { mode, cluster, tags };
 }
 
+export interface IngredientSection {
+  group: string;
+  items: Ingredient[];
+}
+
+/**
+ * Groups consecutive ingredients sharing the same trimmed `group` label while preserving order.
+ */
+export function groupIngredients(ingredients: Ingredient[]): IngredientSection[] {
+  if (!ingredients || ingredients.length === 0) return [];
+  const hasAnyGroup = ingredients.some((i) => (i.group || '').trim().length > 0);
+  if (!hasAnyGroup) {
+    return [{ group: '', items: ingredients }];
+  }
+
+  const sections: IngredientSection[] = [];
+  for (const ing of ingredients) {
+    const group = (ing.group || '').trim();
+    const last = sections[sections.length - 1];
+    if (last && last.group === group) {
+      last.items.push(ing);
+    } else {
+      sections.push({ group, items: [ing] });
+    }
+  }
+  return sections;
+}
+
+const EXCLUDED_SECTION_HEADER_RE =
+  /^(zutaten|ingredients|du brauchst|einkaufsliste|zubereitung|anleitung|schritte|so geht|instructions|directions|method|preparation|hinweis|tipp|nährwerte|gesamtzeit|vorbereitung|backzeit|kochzeit|zeit|dauer|schwierigkeit|portionen)\b/i;
+
+/**
+ * Detects German/English ingredient subheadings such as "Für den Teig:", "Für die Füllung",
+ * "Streusel:", "Zum Garnieren:" or markdown subheadings ("### Teig").
+ */
+export function detectIngredientSectionHeader(rawLine: string): string | null {
+  const trimmed = rawLine.trim();
+  if (!trimmed) return null;
+
+  // Markdown heading (## / ### / ####)
+  const mdMatch = trimmed.match(/^#{2,4}\s+(.+?)\s*:?\s*$/);
+  if (mdMatch) {
+    const label = mdMatch[1].replace(/[:*]+$/g, '').trim();
+    if (label.length >= 2 && label.length <= 45 && !EXCLUDED_SECTION_HEADER_RE.test(label)) {
+      return label;
+    }
+    return null;
+  }
+
+  // Strip leading bullets (not numbers)
+  const cleaned = trimmed.replace(/^[\s•·▪◦\-–—*]+/u, '').trim();
+  if (!cleaned || /^\d/.test(cleaned)) return null;
+
+  // Explicit "Für den/die/das/s ...", "Zum/Zur ..." headings (with or without trailing colon)
+  if (/^(?:für\s+(?:den|die|das|einen|eine)|für['’]?s|zum|zur)\s+[A-ZÄÖÜa-zäöüß]/i.test(cleaned)) {
+    // Reject servings lines like "Für 4 Personen" (already caught by /^\d/, extra safety for words)
+    if (/\b(?:personen|portionen|servings)\b/i.test(cleaned)) return null;
+    const label = cleaned.replace(/:\s*$/, '').trim();
+    if (label.length >= 5 && label.length <= 50) {
+      return label;
+    }
+  }
+
+  // Short colon-ended label (e.g. "Teig:", "Füllung:", "Streusel:", "Soße:", "Topping:", "Außerdem:")
+  if (/:\s*$/.test(cleaned)) {
+    const label = cleaned.replace(/:\s*$/, '').trim();
+    if (
+      label.length >= 2 &&
+      label.length <= 40 &&
+      !EXCLUDED_SECTION_HEADER_RE.test(label) &&
+      !/\b\d+\s*(?:g|kg|ml|l|el|tl|min|°c|grad)\b/i.test(label)
+    ) {
+      return label;
+    }
+  }
+
+  return null;
+}
+
 /**
  * Parses unstructured German/English text (from OCR screenshots/photos or copy-paste)
  * into a unified RecipeDraft.
@@ -287,13 +366,14 @@ export function parseRawRecipeText(
   let prepMinutes = 15;
   let cookMinutes = 20;
 
-  const ingredientHeaderRe = /^(zutaten|ingredients|du brauchst|für\s+den|für\s+die|einkaufsliste)\b/i;
+  const ingredientHeaderRe = /^(zutaten|ingredients|du brauchst|einkaufsliste)\b/i;
   const stepHeaderRe = /^(zubereitung|anleitung|schritte|so geht|instructions|directions|method|preparation)\b/i;
 
-  const rawIngredients: string[] = [];
+  const rawIngredients: Array<{ line: string; group?: string }> = [];
   const rawSteps: string[] = [];
 
   let section: 'header' | 'ingredients' | 'steps' = 'header';
+  let currentGroup = '';
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -332,10 +412,16 @@ export function parseRawRecipeText(
         title = line.replace(/^#+\s*/, '');
         continue;
       }
+      const detectedGroup = detectIngredientSectionHeader(line);
+      if (detectedGroup) {
+        section = 'ingredients';
+        currentGroup = detectedGroup;
+        continue;
+      }
       // Heuristic transition to ingredients if line looks like an ingredient
       if (looksLikeIngredient(line)) {
         section = 'ingredients';
-        rawIngredients.push(line);
+        rawIngredients.push({ line, ...(currentGroup ? { group: currentGroup } : {}) });
         continue;
       }
       // Heuristic transition to steps if long sentence or numbered step
@@ -345,6 +431,11 @@ export function parseRawRecipeText(
         continue;
       }
     } else if (section === 'ingredients') {
+      const detectedGroup = detectIngredientSectionHeader(line);
+      if (detectedGroup) {
+        currentGroup = detectedGroup;
+        continue;
+      }
       // Detect implicit jump to steps if a numbered sentence or long cooking instruction appears
       if (
         (/^\d+[.)]\s+[A-ZÄÖÜ]/.test(line) && line.length > 35) ||
@@ -353,7 +444,7 @@ export function parseRawRecipeText(
         section = 'steps';
         rawSteps.push(line.replace(/^\d+[.)]\s*/, ''));
       } else {
-        rawIngredients.push(line);
+        rawIngredients.push({ line, ...(currentGroup ? { group: currentGroup } : {}) });
       }
     } else {
       rawSteps.push(line.replace(/^\d+[.)]\s*/, ''));
@@ -362,9 +453,15 @@ export function parseRawRecipeText(
 
   // Fallback if OCR didn't have headers and everything landed in steps or header
   if (rawIngredients.length === 0 && rawSteps.length === 0 && lines.length > 1) {
+    let fallbackGroup = '';
     for (const line of lines.slice(1)) {
+      const detectedGroup = detectIngredientSectionHeader(line);
+      if (detectedGroup) {
+        fallbackGroup = detectedGroup;
+        continue;
+      }
       if (looksLikeIngredient(line)) {
-        rawIngredients.push(line);
+        rawIngredients.push({ line, ...(fallbackGroup ? { group: fallbackGroup } : {}) });
       } else {
         rawSteps.push(line.replace(/^\d+[.)]\s*/, ''));
       }
@@ -372,8 +469,11 @@ export function parseRawRecipeText(
   }
 
   const ingredients = rawIngredients
-    .filter((l) => l.length > 1)
-    .map((l) => parseIngredientLine(l));
+    .filter((item) => item.line.length > 1)
+    .map((item) => ({
+      ...parseIngredientLine(item.line),
+      ...(item.group ? { group: item.group } : {}),
+    }));
 
   const steps = rawSteps.filter((s) => s.length > 2);
 
@@ -470,15 +570,30 @@ export function parseJsonLdRecipe(
     parseIsoDuration(data.cookTime as string | undefined) ||
     Math.max(0, parseIsoDuration(data.totalTime as string | undefined) - prepMinutes);
 
-  // Ingredients
+  // Ingredients (including embedded section headers like "Für die Füllung:")
   const rawIngs = Array.isArray(data.recipeIngredient)
     ? data.recipeIngredient
     : Array.isArray(data.ingredients)
       ? data.ingredients
       : [];
-  const ingredients = rawIngs
-    .map((item) => parseIngredientLine(decodeHtmlEntities(String(item))))
-    .filter((i) => i.name.trim().length > 0);
+  const ingredients: Ingredient[] = [];
+  let currentGroup = '';
+  for (const item of rawIngs) {
+    const decoded = decodeHtmlEntities(String(item)).trim();
+    if (!decoded) continue;
+    const detectedGroup = detectIngredientSectionHeader(decoded);
+    if (detectedGroup) {
+      currentGroup = detectedGroup;
+      continue;
+    }
+    const parsedIng = parseIngredientLine(decoded);
+    if (parsedIng.name.trim().length > 0) {
+      ingredients.push({
+        ...parsedIng,
+        ...(currentGroup ? { group: currentGroup } : {}),
+      });
+    }
+  }
 
   // Instructions
   const steps = extractInstructions(data.recipeInstructions);

@@ -33,7 +33,7 @@ import {
   PROVIDER_LABELS,
 } from '../utils/aiAssistant';
 import { exportRecipeToPdf, shareRecipeAsPdf } from '../utils/pdfExporter';
-import { createId, scaleAmount } from '../utils/recipeParser';
+import { createId, groupIngredients, scaleAmount } from '../utils/recipeParser';
 import { sanitizeSafeHttpUrl } from '../utils/security';
 
 const ZOOM_LEVELS = [60, 72, 85, 100, 115] as const;
@@ -135,6 +135,8 @@ export function RecipeDetail({
   const totalMinutes = (recipe.prepMinutes || 0) + (recipe.cookMinutes || 0);
   const recipeZoom = ZOOM_LEVELS[zoomIdx];
   const checkedIngCount = recipe.ingredients.filter((i) => checkedIngs[i.id]).length;
+  const ingredientSections = groupIngredients(recipe.ingredients);
+  const hasIngredientGroups = ingredientSections.some((s) => s.group.length > 0);
 
   const zoomOut = () => setZoomIdx((i) => Math.max(0, i - 1));
   const zoomIn = () => setZoomIdx((i) => Math.min(ZOOM_LEVELS.length - 1, i + 1));
@@ -549,34 +551,74 @@ export function RecipeDetail({
             </div>
           </div>
 
-          <ul
-            className={`ingredient-checklist ${
-              recipeZoom <= 72 && recipe.ingredients.length >= 7 ? 'compact-two-col' : ''
-            }`}
-          >
-            {recipe.ingredients.map((ing) => {
-              const isChecked = !!checkedIngs[ing.id];
-              const scaledQty = scaleAmount(ing.amount, scaleFactor);
-              return (
-                <li
-                  key={ing.id}
-                  className={`ingredient-row ${isChecked ? 'checked' : ''}`}
-                  onClick={() => toggleIng(ing.id)}
-                >
-                  <span className="check-circle" aria-hidden="true">
-                    {isChecked && <Check size={12} strokeWidth={3} />}
-                  </span>
-                  <span className="ing-qty">
-                    {[scaledQty, ing.unit].filter(Boolean).join(' ') || '—'}
-                  </span>
-                  <span className="ing-name">
-                    {ing.name}
-                    {ing.note && <span className="ing-note"> ({ing.note})</span>}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
+          {!hasIngredientGroups ? (
+            <ul
+              className={`ingredient-checklist ${
+                recipeZoom <= 72 && recipe.ingredients.length >= 7 ? 'compact-two-col' : ''
+              }`}
+            >
+              {recipe.ingredients.map((ing) => {
+                const isChecked = !!checkedIngs[ing.id];
+                const scaledQty = scaleAmount(ing.amount, scaleFactor);
+                return (
+                  <li
+                    key={ing.id}
+                    className={`ingredient-row ${isChecked ? 'checked' : ''}`}
+                    onClick={() => toggleIng(ing.id)}
+                  >
+                    <span className="check-circle" aria-hidden="true">
+                      {isChecked && <Check size={12} strokeWidth={3} />}
+                    </span>
+                    <span className="ing-qty">
+                      {[scaledQty, ing.unit].filter(Boolean).join(' ') || '—'}
+                    </span>
+                    <span className="ing-name">
+                      {ing.name}
+                      {ing.note && <span className="ing-note"> ({ing.note})</span>}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <div className="ingredient-groups-wrap">
+              {ingredientSections.map((sec, secIdx) => (
+                <div key={`${sec.group}-${secIdx}`} className="ingredient-group-block">
+                  <h3 className="ingredient-group-heading">
+                    {sec.group || (secIdx === 0 ? 'Allgemein' : 'Weitere Zutaten')}
+                  </h3>
+                  <ul
+                    className={`ingredient-checklist ${
+                      recipeZoom <= 72 && sec.items.length >= 5 ? 'compact-two-col' : ''
+                    }`}
+                  >
+                    {sec.items.map((ing) => {
+                      const isChecked = !!checkedIngs[ing.id];
+                      const scaledQty = scaleAmount(ing.amount, scaleFactor);
+                      return (
+                        <li
+                          key={ing.id}
+                          className={`ingredient-row ${isChecked ? 'checked' : ''}`}
+                          onClick={() => toggleIng(ing.id)}
+                        >
+                          <span className="check-circle" aria-hidden="true">
+                            {isChecked && <Check size={12} strokeWidth={3} />}
+                          </span>
+                          <span className="ing-qty">
+                            {[scaledQty, ing.unit].filter(Boolean).join(' ') || '—'}
+                          </span>
+                          <span className="ing-name">
+                            {ing.name}
+                            {ing.note && <span className="ing-note"> ({ing.note})</span>}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
 
         {/* Steps */}
@@ -1078,27 +1120,37 @@ export function RecipeDetail({
                 overviewCompact ? 'is-ultra-compact' : ''
               }`}
             >
-              {recipe.ingredients.map((ing) => {
-                const isChecked = !!checkedIngs[ing.id];
-                const scaledQty = scaleAmount(ing.amount, scaleFactor);
-                return (
-                  <li
-                    key={ing.id}
-                    className={`overview-ing-item ${isChecked ? 'checked' : ''}`}
-                    onClick={() => toggleIng(ing.id)}
-                  >
-                    <span className="overview-check" aria-hidden="true">
-                      {isChecked && <Check size={10} strokeWidth={3} />}
-                    </span>
-                    <span className="overview-qty">
-                      {[scaledQty, ing.unit].filter(Boolean).join(' ') || '·'}
-                    </span>
-                    <span className="overview-name">
-                      {ing.name}
-                      {ing.note && <span className="overview-note"> ({ing.note})</span>}
-                    </span>
-                  </li>
-                );
+              {ingredientSections.flatMap((sec, secIdx) => {
+                const headerEl = hasIngredientGroups
+                  ? [
+                      <li key={`grp-${secIdx}-${sec.group}`} className="overview-group-header">
+                        {sec.group || (secIdx === 0 ? 'Allgemein' : 'Weitere Zutaten')}
+                      </li>,
+                    ]
+                  : [];
+                const itemEls = sec.items.map((ing) => {
+                  const isChecked = !!checkedIngs[ing.id];
+                  const scaledQty = scaleAmount(ing.amount, scaleFactor);
+                  return (
+                    <li
+                      key={ing.id}
+                      className={`overview-ing-item ${isChecked ? 'checked' : ''}`}
+                      onClick={() => toggleIng(ing.id)}
+                    >
+                      <span className="overview-check" aria-hidden="true">
+                        {isChecked && <Check size={10} strokeWidth={3} />}
+                      </span>
+                      <span className="overview-qty">
+                        {[scaledQty, ing.unit].filter(Boolean).join(' ') || '·'}
+                      </span>
+                      <span className="overview-name">
+                        {ing.name}
+                        {ing.note && <span className="overview-note"> ({ing.note})</span>}
+                      </span>
+                    </li>
+                  );
+                });
+                return [...headerEl, ...itemEls];
               })}
             </ul>
           </div>

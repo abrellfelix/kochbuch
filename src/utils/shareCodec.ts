@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import type { Recipe } from '../types/recipe';
 import { saveOrShareJsonFile } from './nativeFiles';
-import { scaleAmount } from './recipeParser';
+import { groupIngredients, scaleAmount } from './recipeParser';
 import { sanitizeRecipe } from './security';
 
 export interface CookbookExportPayload {
@@ -172,11 +172,18 @@ export function formatRecipeAsShareText(
   );
   lines.push('');
   lines.push('Zutaten:');
-  for (const ing of recipe.ingredients) {
-    if (!ing.name.trim()) continue;
-    const qty = [scaleAmount(ing.amount, scaleFactor), ing.unit].filter(Boolean).join(' ');
-    lines.push(`• ${qty ? `${qty} ` : ''}${ing.name}${ing.note ? ` (${ing.note})` : ''}`);
-  }
+  const validIngs = recipe.ingredients.filter((ing) => ing.name.trim().length > 0);
+  const sections = groupIngredients(validIngs);
+  sections.forEach((sec, secIdx) => {
+    if (sec.group) {
+      if (secIdx > 0) lines.push('');
+      lines.push(`${sec.group}:`);
+    }
+    for (const ing of sec.items) {
+      const qty = [scaleAmount(ing.amount, scaleFactor), ing.unit].filter(Boolean).join(' ');
+      lines.push(`• ${qty ? `${qty} ` : ''}${ing.name}${ing.note ? ` (${ing.note})` : ''}`);
+    }
+  });
 
   lines.push('');
   lines.push('Zubereitung:');

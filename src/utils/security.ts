@@ -72,12 +72,14 @@ export function sanitizeRecipe(raw: unknown): Recipe | null {
       const name = clampText(i.name, 120);
       if (!name) return null;
       const note = clampText(i.note, 120);
+      const group = clampText(i.group, 60);
       return {
         id: clampText(i.id, 60) || createId('ing'),
         amount: clampText(i.amount, 24),
         unit: clampText(i.unit, 24),
         name,
         ...(note ? { note } : {}),
+        ...(group ? { group } : {}),
       };
     })
     .filter((i): i is Ingredient => i !== null);

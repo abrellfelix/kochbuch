@@ -5,7 +5,7 @@ import {
   savePdfToDeviceBase64,
   sharePdfBase64,
 } from './nativeFiles';
-import { scaleAmount } from './recipeParser';
+import { groupIngredients, scaleAmount } from './recipeParser';
 
 export interface PdfExportOptions {
   servings?: number;
@@ -255,13 +255,29 @@ async function renderRecipeToDoc(
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(bodyFontSize);
   let measuredIngH = 12; // Heading + divider
-  const preparedIngs = validIngredients.map((ing) => {
-    const qty = [scaleAmount(ing.amount, scaleFactor), ing.unit].filter(Boolean).join(' ') || '·';
-    const label = ing.note ? `${ing.name} (${ing.note})` : ing.name;
-    const lines = doc.splitTextToSize(label, ingTextW) as string[];
-    const h = Math.max(lineH, lines.length * lineH) + ingGap;
-    measuredIngH += h;
-    return { qty, lines, h };
+  type PdfIngRow =
+    | { type: 'group'; title: string; h: number }
+    | { type: 'item'; qty: string; lines: string[]; h: number };
+
+  const ingSections = groupIngredients(validIngredients);
+  const hasIngGroups = ingSections.some((s) => s.group.length > 0);
+  const preparedIngRows: PdfIngRow[] = [];
+
+  ingSections.forEach((sec, secIdx) => {
+    if (hasIngGroups) {
+      const title = sec.group || (secIdx === 0 ? 'Allgemein' : 'Weitere Zutaten');
+      const h = (secIdx > 0 ? 2.4 : 0.4) + 4.4;
+      measuredIngH += h;
+      preparedIngRows.push({ type: 'group', title, h });
+    }
+    for (const ing of sec.items) {
+      const qty = [scaleAmount(ing.amount, scaleFactor), ing.unit].filter(Boolean).join(' ') || '·';
+      const label = ing.note ? `${ing.name} (${ing.note})` : ing.name;
+      const lines = doc.splitTextToSize(label, ingTextW) as string[];
+      const h = Math.max(lineH, lines.length * lineH) + ingGap;
+      measuredIngH += h;
+      preparedIngRows.push({ type: 'item', qty, lines, h });
+    }
   });
   measuredIngH += 4;
 
@@ -289,22 +305,32 @@ async function renderRecipeToDoc(
   doc.line(margin + leftPad, leftY, margin + leftColW - leftPad, leftY);
   leftY += 5;
 
-  const overflowIngs: typeof preparedIngs = [];
-  for (const item of preparedIngs) {
-    if (leftY + item.h > footerLimitY - 2) {
-      overflowIngs.push(item);
+  const overflowIngs: PdfIngRow[] = [];
+  for (let i = 0; i < preparedIngRows.length; i++) {
+    const row = preparedIngRows[i];
+    if (leftY + row.h > footerLimitY - 2) {
+      overflowIngs.push(...preparedIngRows.slice(i));
+      break;
+    }
+    if (row.type === 'group') {
+      if (i > 0) leftY += 2.4;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(Math.max(7.2, bodyFontSize - 0.8));
+      doc.setTextColor(...COLORS.terracotta);
+      doc.text(row.title.toUpperCase(), margin + leftPad, leftY);
+      leftY += 4.4;
       continue;
     }
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(bodyFontSize - 0.3);
     doc.setTextColor(...COLORS.terracotta);
-    doc.text(item.qty, margin + leftPad, leftY);
+    doc.text(row.qty, margin + leftPad, leftY);
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(bodyFontSize);
     doc.setTextColor(...COLORS.ink);
-    doc.text(item.lines, margin + leftPad + ingQtyW + 1, leftY);
-    leftY += item.h;
+    doc.text(row.lines, margin + leftPad + ingQtyW + 1, leftY);
+    leftY += row.h;
   }
 
   // Right Column: Preparation Steps
@@ -417,16 +443,26 @@ async function renderRecipeToDoc(
       doc.setTextColor(...COLORS.ink);
       doc.text('Weitere Zutaten', margin, y2);
       y2 += 6;
-      for (const item of overflowIngs) {
-        ensurePage2(item.h + 2);
+      for (let i = 0; i < overflowIngs.length; i++) {
+        const row = overflowIngs[i];
+        ensurePage2(row.h + 2);
+        if (row.type === 'group') {
+          if (i > 0) y2 += 2.2;
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(Math.max(7.6, bodyFontSize - 0.6));
+          doc.setTextColor(...COLORS.terracotta);
+          doc.text(row.title.toUpperCase(), margin + 2, y2);
+          y2 += 4.6;
+          continue;
+        }
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(bodyFontSize);
         doc.setTextColor(...COLORS.terracotta);
-        doc.text(item.qty, margin + 2, y2);
+        doc.text(row.qty, margin + 2, y2);
         doc.setFont('helvetica', 'normal');
         doc.setTextColor(...COLORS.ink);
-        doc.text(item.lines, margin + 26, y2);
-        y2 += item.h;
+        doc.text(row.lines, margin + 26, y2);
+        y2 += row.h;
       }
       y2 += 4;
     }

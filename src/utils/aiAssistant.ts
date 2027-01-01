@@ -5,7 +5,7 @@ import {
   isValidPhotoBox,
   type NormalizedBox,
 } from './coverCropper';
-import { createId, inferClusterAndMode } from './recipeParser';
+import { createId, groupIngredients, inferClusterAndMode } from './recipeParser';
 
 export const DEFAULT_BYOK_MODELS: Record<Exclude<ByokProvider, 'none'>, string> = {
   gemini: 'gemini-3.5-flash-lite',
@@ -263,9 +263,10 @@ export async function extractRecipeWithPersonalAi(params: {
   "prepMinutes": 15,
   "cookMinutes": 25,
   "difficulty": "einfach" | "mittel" | "anspruchsvoll",
-  "ingredients": [{"amount": "200", "unit": "g", "name": "Weizenmehl", "note": ""}],
+  "ingredients": [{"amount": "200", "unit": "g", "name": "Weizenmehl", "note": "", "group": ""}],
   "steps": ["Schritt 1...", "Schritt 2..."]${photoBoxInstructions}
-}${photoBoxGuidance}${params.text ? `\n\nRezepttext:\n${params.text.slice(0, 9000)}` : ''}`;
+}
+Hinweis zu "group": Falls das Rezept die Zutaten in Zwischenkategorien/Abschnitte aufteilt (z. B. "Für den Teig", "Für die Füllung", "Für die Streusel", "Für die Soße", "Topping"), trage den Namen des Abschnitts in "group" ein. Gibt es keine Unterteilung, lasse "group" leer ("").${photoBoxGuidance}${params.text ? `\n\nRezepttext:\n${params.text.slice(0, 9000)}` : ''}`;
 
   const rawText = await callPersonalAi({
     provider: settings.byokProvider,
@@ -284,7 +285,7 @@ export async function extractRecipeWithPersonalAi(params: {
     prepMinutes?: number;
     cookMinutes?: number;
     difficulty?: 'einfach' | 'mittel' | 'anspruchsvoll';
-    ingredients?: Array<{ amount?: string; unit?: string; name?: string; note?: string }>;
+    ingredients?: Array<{ amount?: string; unit?: string; name?: string; note?: string; group?: string }>;
     steps?: string[];
     photoBox?: NormalizedBox | null;
   };
@@ -336,8 +337,14 @@ export async function askRecipeAiAssistant(
     throw new Error('Bitte hinterlege zuerst unter „Teilen & Optionen“ deinen persönlichen KI-API-Schlüssel.');
   }
 
-  const ingredientsList = recipe.ingredients
-    .map((i) => `- ${[i.amount, i.unit, i.name].filter(Boolean).join(' ')}${i.note ? ` (${i.note})` : ''}`)
+  const ingredientsList = groupIngredients(recipe.ingredients)
+    .map((sec) => {
+      const header = sec.group ? `[${sec.group}]\n` : '';
+      const rows = sec.items
+        .map((i) => `- ${[i.amount, i.unit, i.name].filter(Boolean).join(' ')}${i.note ? ` (${i.note})` : ''}`)
+        .join('\n');
+      return `${header}${rows}`;
+    })
     .join('\n');
   const stepsList = recipe.steps.map((s, idx) => `${idx + 1}. ${s}`).join('\n');
 
@@ -397,9 +404,10 @@ Antworte ausschließlich als reines JSON-Objekt mit diesem Schema:
   "prepMinutes": 10,
   "cookMinutes": 20,
   "difficulty": "einfach",
-  "ingredients": [{"amount": "2", "unit": "Stück", "name": "Eier", "note": ""}],
+  "ingredients": [{"amount": "2", "unit": "Stück", "name": "Eier", "note": "", "group": ""}],
   "steps": ["Schritt 1...", "Schritt 2..."]
-}`;
+}
+Hinweis zu "group": Falls das Rezept sinnvoll aus getrennten Teilen besteht (z. B. "Für den Teig", "Für die Füllung", "Für die Soße", "Topping"), trage den Abschnittsnamen in "group" ein, sonst "".`;
 
   const rawText = await callPersonalAi({
     provider: settings.byokProvider,
@@ -417,7 +425,7 @@ Antworte ausschließlich als reines JSON-Objekt mit diesem Schema:
     prepMinutes?: number;
     cookMinutes?: number;
     difficulty?: 'einfach' | 'mittel' | 'anspruchsvoll';
-    ingredients?: Array<{ amount?: string; unit?: string; name?: string; note?: string }>;
+    ingredients?: Array<{ amount?: string; unit?: string; name?: string; note?: string; group?: string }>;
     steps?: string[];
   };
 
@@ -436,7 +444,7 @@ function buildDraftFromAiJson(
     prepMinutes?: number;
     cookMinutes?: number;
     difficulty?: 'einfach' | 'mittel' | 'anspruchsvoll';
-    ingredients?: Array<{ amount?: string; unit?: string; name?: string; note?: string }>;
+    ingredients?: Array<{ amount?: string; unit?: string; name?: string; note?: string; group?: string }>;
     steps?: string[];
   },
   meta: {
@@ -455,6 +463,7 @@ function buildDraftFromAiJson(
       unit: String(i.unit || ''),
       name: String(i.name || '').trim(),
       ...(i.note ? { note: String(i.note).trim() } : {}),
+      ...(i.group && String(i.group).trim() ? { group: String(i.group).trim() } : {}),
     }));
 
   const steps = (parsed.steps || []).map((s) => String(s).trim()).filter(Boolean);

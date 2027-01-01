@@ -8,8 +8,41 @@ import {
   type RecipeDraft,
   type RecipeMode,
 } from '../types/recipe';
-import { compressImageFile, createId } from '../utils/recipeParser';
+import { compressImageFile, createId, groupIngredients } from '../utils/recipeParser';
 import { CoverCropModal } from './CoverCropModal';
+
+interface EditorIngredientSection {
+  id: string;
+  title: string;
+  items: Ingredient[];
+}
+
+const SECTION_PRESETS = [
+  'Für den Teig',
+  'Für die Füllung',
+  'Für die Streusel',
+  'Für die Soße',
+  'Topping',
+];
+
+function createEmptyIngredient(): Ingredient {
+  return { id: createId('ing'), amount: '', unit: '', name: '' };
+}
+
+function initSections(rawIngredients?: Ingredient[]): EditorIngredientSection[] {
+  if (!rawIngredients || rawIngredients.length === 0) {
+    return [{ id: createId('sec'), title: '', items: [createEmptyIngredient()] }];
+  }
+  const grouped = groupIngredients(rawIngredients);
+  if (grouped.length === 0) {
+    return [{ id: createId('sec'), title: '', items: [createEmptyIngredient()] }];
+  }
+  return grouped.map((sec) => ({
+    id: createId('sec'),
+    title: sec.group,
+    items: sec.items.length > 0 ? sec.items.map((i) => ({ ...i })) : [createEmptyIngredient()],
+  }));
+}
 
 interface RecipeEditorModalProps {
   initialDraft: RecipeDraft;
@@ -44,14 +77,15 @@ export function RecipeEditorModal({
   const [imageUrl, setImageUrl] = useState(initialDraft.imageUrl || '');
   const [sourceUrl, setSourceUrl] = useState(initialDraft.sourceUrl || '');
   const [sourceLabel, setSourceLabel] = useState(initialDraft.sourceLabel || '');
-  const [ingredients, setIngredients] = useState<Ingredient[]>(
-    initialDraft.ingredients?.length
-      ? initialDraft.ingredients
-      : [{ id: createId('ing'), amount: '', unit: '', name: '' }]
+  const [sections, setSections] = useState<EditorIngredientSection[]>(() =>
+    initSections(initialDraft.ingredients)
   );
   const [steps, setSteps] = useState<string[]>(
     initialDraft.steps?.length ? initialDraft.steps : ['']
   );
+
+  const showSectionMode =
+    sections.length > 1 || sections.some((s) => s.title.trim().length > 0);
 
   const allClusterOptions = Array.from(
     new Set([...availableClusters, cluster].filter(Boolean))
@@ -79,18 +113,66 @@ export function RecipeEditorModal({
     setCustomTagInput('');
   };
 
-  const updateIngredient = (idx: number, field: keyof Ingredient, value: string) => {
-    setIngredients((prev) =>
-      prev.map((item, i) => (i === idx ? { ...item, [field]: value } : item))
+  const updateSectionTitle = (secId: string, newTitle: string) => {
+    setSections((prev) =>
+      prev.map((sec) => (sec.id === secId ? { ...sec, title: newTitle } : sec))
     );
   };
 
-  const addIngredientRow = () => {
-    setIngredients((prev) => [...prev, { id: createId('ing'), amount: '', unit: '', name: '' }]);
+  const addIngredientSection = () => {
+    setSections((prev) => [
+      ...prev,
+      { id: createId('sec'), title: '', items: [createEmptyIngredient()] },
+    ]);
   };
 
-  const removeIngredientRow = (idx: number) => {
-    setIngredients((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev));
+  const removeSection = (secId: string) => {
+    setSections((prev) => {
+      if (prev.length <= 1) {
+        return prev.map((sec) => (sec.id === secId ? { ...sec, title: '' } : sec));
+      }
+      return prev.filter((sec) => sec.id !== secId);
+    });
+  };
+
+  const updateIngredient = (
+    secId: string,
+    idx: number,
+    field: keyof Ingredient,
+    value: string
+  ) => {
+    setSections((prev) =>
+      prev.map((sec) =>
+        sec.id === secId
+          ? {
+              ...sec,
+              items: sec.items.map((item, i) =>
+                i === idx ? { ...item, [field]: value } : item
+              ),
+            }
+          : sec
+      )
+    );
+  };
+
+  const addIngredientRow = (secId: string) => {
+    setSections((prev) =>
+      prev.map((sec) =>
+        sec.id === secId ? { ...sec, items: [...sec.items, createEmptyIngredient()] } : sec
+      )
+    );
+  };
+
+  const removeIngredientRow = (secId: string, idx: number) => {
+    setSections((prev) =>
+      prev.map((sec) => {
+        if (sec.id !== secId) return sec;
+        return {
+          ...sec,
+          items: sec.items.length > 1 ? sec.items.filter((_, i) => i !== idx) : sec.items,
+        };
+      })
+    );
   };
 
   const updateStep = (idx: number, val: string) => {
@@ -110,15 +192,22 @@ export function RecipeEditorModal({
     if (!title.trim()) return;
 
     const chosenCluster = newClusterInput.trim() || cluster;
-    const cleanIngredients = ingredients
-      .map((i) => ({
-        ...i,
-        amount: i.amount.trim(),
-        unit: i.unit.trim(),
-        name: i.name.trim(),
-        note: i.note?.trim() || undefined,
-      }))
-      .filter((i) => i.name.length > 0);
+    const cleanIngredients: Ingredient[] = [];
+    for (const sec of sections) {
+      const groupTitle = sec.title.trim();
+      for (const i of sec.items) {
+        const name = i.name.trim();
+        if (!name) continue;
+        cleanIngredients.push({
+          ...i,
+          amount: i.amount.trim(),
+          unit: i.unit.trim(),
+          name,
+          note: i.note?.trim() || undefined,
+          group: groupTitle || undefined,
+        });
+      }
+    }
 
     const cleanSteps = steps.map((s) => s.trim()).filter(Boolean);
 
@@ -415,50 +504,155 @@ export function RecipeEditorModal({
             </div>
           </div>
 
-          {/* Ingredients */}
+          {/* Ingredients (with optional Zwischenkategorien) */}
           <div className="field">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
               <span className="field-label">Zutaten (Menge · Einheit · Zutat)</span>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={addIngredientRow}>
-                <Plus size={14} /> Zutat
-              </button>
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {ingredients.map((ing, idx) => (
-                <div key={ing.id} className="ingredient-editor-row">
-                  <input
-                    className="input"
-                    placeholder="200"
-                    aria-label="Menge"
-                    value={ing.amount}
-                    onChange={(e) => updateIngredient(idx, 'amount', e.target.value)}
-                  />
-                  <input
-                    className="input"
-                    placeholder="g / EL"
-                    aria-label="Einheit"
-                    value={ing.unit}
-                    onChange={(e) => updateIngredient(idx, 'unit', e.target.value)}
-                  />
-                  <input
-                    className="input"
-                    placeholder="Zutat (z. B. Tomaten)"
-                    aria-label="Zutatenname"
-                    value={ing.name}
-                    onChange={(e) => updateIngredient(idx, 'name', e.target.value)}
-                  />
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  id="btn-add-ingredient-section"
+                  onClick={addIngredientSection}
+                  title="Zutaten z. B. in Teig & Füllung unterteilen"
+                >
+                  <Plus size={14} /> Zwischenkategorie
+                </button>
+                {!showSectionMode && (
                   <button
                     type="button"
-                    className="btn-icon"
-                    style={{ width: 34, height: 34 }}
-                    aria-label="Zutat entfernen"
-                    onClick={() => removeIngredientRow(idx)}
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => addIngredientRow(sections[0].id)}
                   >
-                    <Trash2 size={14} />
+                    <Plus size={14} /> Zutat
                   </button>
-                </div>
-              ))}
+                )}
+              </div>
             </div>
+
+            {!showSectionMode ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {sections[0].items.map((ing, idx) => (
+                  <div key={ing.id} className="ingredient-editor-row">
+                    <input
+                      className="input"
+                      placeholder="200"
+                      aria-label="Menge"
+                      value={ing.amount}
+                      onChange={(e) => updateIngredient(sections[0].id, idx, 'amount', e.target.value)}
+                    />
+                    <input
+                      className="input"
+                      placeholder="g / EL"
+                      aria-label="Einheit"
+                      value={ing.unit}
+                      onChange={(e) => updateIngredient(sections[0].id, idx, 'unit', e.target.value)}
+                    />
+                    <input
+                      className="input"
+                      placeholder="Zutat (z. B. Tomaten)"
+                      aria-label="Zutatenname"
+                      value={ing.name}
+                      onChange={(e) => updateIngredient(sections[0].id, idx, 'name', e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn-icon"
+                      style={{ width: 34, height: 34 }}
+                      aria-label="Zutat entfernen"
+                      onClick={() => removeIngredientRow(sections[0].id, idx)}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {sections.map((sec, secIdx) => (
+                  <div key={sec.id} className="ingredient-section-editor-card">
+                    <div className="ingredient-section-editor-header">
+                      <input
+                        className="input ingredient-section-title-input"
+                        aria-label="Zwischenkategorie"
+                        placeholder={secIdx === 0 ? 'z. B. Für den Teig' : 'z. B. Für die Füllung'}
+                        value={sec.title}
+                        onChange={(e) => updateSectionTitle(sec.id, e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => addIngredientRow(sec.id)}
+                      >
+                        <Plus size={14} /> Zutat
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-icon"
+                        style={{ width: 34, height: 34, flexShrink: 0 }}
+                        aria-label="Zwischenkategorie entfernen"
+                        title={sections.length > 1 ? 'Kategorie entfernen' : 'Kategorie aufheben'}
+                        onClick={() => removeSection(sec.id)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+
+                    {!sec.title.trim() && (
+                      <div className="section-preset-row">
+                        {SECTION_PRESETS.map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            className="chip section-preset-chip"
+                            onClick={() => updateSectionTitle(sec.id, preset)}
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      {sec.items.map((ing, idx) => (
+                        <div key={ing.id} className="ingredient-editor-row">
+                          <input
+                            className="input"
+                            placeholder="200"
+                            aria-label="Menge"
+                            value={ing.amount}
+                            onChange={(e) => updateIngredient(sec.id, idx, 'amount', e.target.value)}
+                          />
+                          <input
+                            className="input"
+                            placeholder="g / EL"
+                            aria-label="Einheit"
+                            value={ing.unit}
+                            onChange={(e) => updateIngredient(sec.id, idx, 'unit', e.target.value)}
+                          />
+                          <input
+                            className="input"
+                            placeholder="Zutat (z. B. Tomaten)"
+                            aria-label="Zutatenname"
+                            value={ing.name}
+                            onChange={(e) => updateIngredient(sec.id, idx, 'name', e.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            style={{ width: 34, height: 34 }}
+                            aria-label="Zutat entfernen"
+                            onClick={() => removeIngredientRow(sec.id, idx)}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Steps */}
