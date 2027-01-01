@@ -12,6 +12,7 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(KeepAwakePlugin.class);
         super.onCreate(savedInstanceState);
 
         // Warm cream background behind system bars & dark status bar icons

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Cloud,
+  Flame,
   Heart,
   Layers,
   LayoutGrid,
@@ -40,6 +41,7 @@ import {
   syncRecipesWithGoogleDrive,
   type DriveSession,
 } from './utils/googleDriveSync';
+import { setScreenKeepAwake } from './utils/keepAwake';
 import { createId } from './utils/recipeParser';
 import { decodeSharedRecipeFromHash, mergeRecipes } from './utils/shareCodec';
 
@@ -76,12 +78,34 @@ export default function App() {
   // Shared incoming recipe via URL hash (#rezept=...)
   const [incomingSharedRecipe, setIncomingSharedRecipe] = useState<Recipe | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [cookingMode, setCookingMode] = useState(false);
 
   const notify = useCallback((msg: string) => {
     setToastMsg(msg);
     setTimeout(() => {
       setToastMsg((curr) => (curr === msg ? null : curr));
     }, 3400);
+  }, []);
+
+  const handleToggleCookingMode = useCallback(async () => {
+    const next = !cookingMode;
+    setCookingMode(next);
+    const backend = await setScreenKeepAwake(next);
+    if (next) {
+      notify(
+        backend === 'unsupported'
+          ? 'Kochen-Modus aktiv (Hinweis: dieser Browser unterstützt ggf. keine Display-Wachhaltefunktion).'
+          : 'Kochen-Modus aktiv – Bildschirm bleibt eingeschaltet.'
+      );
+    } else {
+      notify('Kochen-Modus beendet – automatische Displaysperre wieder aktiv.');
+    }
+  }, [cookingMode, notify]);
+
+  useEffect(() => {
+    return () => {
+      setScreenKeepAwake(false).catch(() => {});
+    };
   }, []);
 
   useEffect(() => {
@@ -454,6 +478,18 @@ export default function App() {
           </nav>
 
           <div className="header-actions">
+            {cookingMode && (
+              <button
+                type="button"
+                className="cooking-header-pill"
+                id="btn-header-cooking-pill"
+                title="Kochen-Modus aktiv (Display bleibt an) – tippen zum Beenden"
+                onClick={handleToggleCookingMode}
+              >
+                <Flame size={14} />
+                <span>Display an</span>
+              </button>
+            )}
             {driveConnected && (
               <button
                 type="button"
@@ -517,6 +553,8 @@ export default function App() {
           <RecipeDetail
             recipe={selectedRecipe}
             settings={settings}
+            cookingMode={cookingMode}
+            onToggleCookingMode={handleToggleCookingMode}
             onBack={() => setSelectedRecipeId(null)}
             onEdit={(r) => setEditorState({ draft: r, isExisting: true })}
             onDelete={handleDeleteRecipe}

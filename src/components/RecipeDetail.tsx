@@ -1,24 +1,30 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
   Clock,
+  Columns2,
   Download,
   ExternalLink,
+  Flame,
   Heart,
   Image as ImageIcon,
   KeyRound,
+  LayoutGrid,
   Loader2,
   MessageSquarePlus,
   Minus,
   Pencil,
   Plus,
   Printer,
+  Rows3,
   Send,
   Share2,
   Sparkles,
   Trash2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import type { CommentTag, Recipe, RecipeComment, UserSettings } from '../types/recipe';
 import {
@@ -30,9 +36,13 @@ import { exportRecipeToPdf, shareRecipeAsPdf } from '../utils/pdfExporter';
 import { createId, scaleAmount } from '../utils/recipeParser';
 import { sanitizeSafeHttpUrl } from '../utils/security';
 
+const ZOOM_LEVELS = [60, 72, 85, 100, 115] as const;
+
 interface RecipeDetailProps {
   recipe: Recipe;
   settings: UserSettings;
+  cookingMode: boolean;
+  onToggleCookingMode: () => void;
   onBack: () => void;
   onEdit: (recipe: Recipe) => void;
   onDelete: (id: string) => void;
@@ -73,6 +83,8 @@ const QUICK_AI_PROMPTS = [
 export function RecipeDetail({
   recipe,
   settings,
+  cookingMode,
+  onToggleCookingMode,
   onBack,
   onEdit,
   onDelete,
@@ -88,6 +100,17 @@ export function RecipeDetail({
   const [checkedSteps, setCheckedSteps] = useState<Record<number, boolean>>({});
   const [showOriginalScan, setShowOriginalScan] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+
+  // Zoom & "Alle Zutaten auf einen Blick" state
+  const [zoomIdx, setZoomIdx] = useState<number>(3); // default 100%
+  const [showIngredientsOverview, setShowIngredientsOverview] = useState(false);
+  const [overviewColumns, setOverviewColumns] = useState<1 | 2>(() =>
+    recipe.ingredients.length >= 9 ? 2 : 1
+  );
+  const [overviewCompact, setOverviewCompact] = useState<boolean>(
+    () => recipe.ingredients.length >= 13
+  );
+  const pinchStartDistRef = useRef<number | null>(null);
 
   // PDF / Print modal state
   const [showPdfModal, setShowPdfModal] = useState(false);
@@ -110,6 +133,40 @@ export function RecipeDetail({
   const aiReady = isAiConfigured(settings);
   const scaleFactor = recipe.servings > 0 ? activeServings / recipe.servings : 1;
   const totalMinutes = (recipe.prepMinutes || 0) + (recipe.cookMinutes || 0);
+  const recipeZoom = ZOOM_LEVELS[zoomIdx];
+  const checkedIngCount = recipe.ingredients.filter((i) => checkedIngs[i.id]).length;
+
+  const zoomOut = () => setZoomIdx((i) => Math.max(0, i - 1));
+  const zoomIn = () => setZoomIdx((i) => Math.min(ZOOM_LEVELS.length - 1, i + 1));
+  const resetZoom = () => setZoomIdx(3);
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length === 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinchStartDistRef.current = Math.hypot(dx, dy);
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (e.touches.length === 2 && pinchStartDistRef.current !== null) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const currentDist = Math.hypot(dx, dy);
+      const delta = currentDist - pinchStartDistRef.current;
+      if (delta <= -38) {
+        zoomOut();
+        pinchStartDistRef.current = currentDist;
+      } else if (delta >= 38) {
+        zoomIn();
+        pinchStartDistRef.current = currentDist;
+      }
+    }
+  };
+
+  const handleTouchEnd = () => {
+    pinchStartDistRef.current = null;
+  };
 
   const toggleIng = (id: string) => {
     setCheckedIngs((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -224,7 +281,14 @@ export function RecipeDetail({
   };
 
   return (
-    <div className="detail-view">
+    <div
+      className={`detail-view zoom-${recipeZoom} ${recipeZoom < 100 ? 'is-zoomed-out' : ''} ${
+        cookingMode ? 'is-cooking-mode' : ''
+      }`}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+    >
       <div className="detail-topbar">
         <button type="button" className="btn btn-secondary btn-sm" id="btn-detail-back" onClick={onBack}>
           <ArrowLeft size={16} />
@@ -285,6 +349,74 @@ export function RecipeDetail({
             style={{ color: 'var(--danger)' }}
           >
             <Trash2 size={17} />
+          </button>
+        </div>
+      </div>
+
+      {/* Kitchen Mode (Keep Screen On) + Zoom-Out / All Ingredients Bar */}
+      <div className={`kitchen-control-bar no-print ${cookingMode ? 'active' : ''}`}>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={cookingMode}
+          id="btn-cooking-mode-toggle"
+          className={`cooking-switch-btn ${cookingMode ? 'active' : ''}`}
+          onClick={onToggleCookingMode}
+        >
+          <span className="cooking-switch-icon">
+            <Flame size={16} />
+          </span>
+          <span className="cooking-switch-copy">
+            <strong>Kochen-Modus</strong>
+            <span>{cookingMode ? 'Display bleibt an' : 'Display wach halten'}</span>
+          </span>
+          <span className={`switch-track ${cookingMode ? 'on' : ''}`} aria-hidden="true">
+            <span className="switch-thumb" />
+          </span>
+        </button>
+
+        <div className="kitchen-zoom-group" id="recipe-zoom-controls" aria-label="Ansicht zoomen">
+          <div className="zoom-stepper">
+            <button
+              type="button"
+              id="btn-zoom-out"
+              onClick={zoomOut}
+              disabled={zoomIdx <= 0}
+              aria-label="Rauszoomen (kompakter)"
+              title="Rauszoomen"
+            >
+              <ZoomOut size={15} />
+            </button>
+            <button
+              type="button"
+              id="btn-zoom-reset"
+              className="zoom-percent-btn"
+              onClick={resetZoom}
+              title="Auf 100 % zurücksetzen"
+            >
+              {recipeZoom}%
+            </button>
+            <button
+              type="button"
+              id="btn-zoom-in"
+              onClick={zoomIn}
+              disabled={zoomIdx >= ZOOM_LEVELS.length - 1}
+              aria-label="Reinzoomen (größer)"
+              title="Reinzoomen"
+            >
+              <ZoomIn size={15} />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm overview-trigger-btn"
+            id="btn-ingredients-overview"
+            onClick={() => setShowIngredientsOverview(true)}
+            title="Alle Zutaten ohne Scrollen auf einen Blick anzeigen"
+          >
+            <LayoutGrid size={14} />
+            <span>Alle Zutaten</span>
           </button>
         </div>
       </div>
@@ -382,9 +514,20 @@ export function RecipeDetail({
 
       <div className="detail-layout-split">
         {/* Ingredients */}
-        <section className="detail-section" aria-label="Zutaten">
+        <section className="detail-section detail-ingredients-section" aria-label="Zutaten">
           <div className="detail-section-header">
-            <h2 className="detail-section-title">Zutaten</h2>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <h2 className="detail-section-title">Zutaten</h2>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm no-print ingredients-glance-chip"
+                onClick={() => setShowIngredientsOverview(true)}
+                title="Alle Zutaten auf einen Blick anzeigen"
+              >
+                <LayoutGrid size={13} />
+                Auf einen Blick
+              </button>
+            </div>
             <div className="servings-stepper" aria-label="Portionen anpassen">
               <button
                 type="button"
@@ -406,7 +549,11 @@ export function RecipeDetail({
             </div>
           </div>
 
-          <ul className="ingredient-checklist">
+          <ul
+            className={`ingredient-checklist ${
+              recipeZoom <= 72 && recipe.ingredients.length >= 7 ? 'compact-two-col' : ''
+            }`}
+          >
             {recipe.ingredients.map((ing) => {
               const isChecked = !!checkedIngs[ing.id];
               const scaledQty = scaleAmount(ing.amount, scaleFactor);
@@ -833,6 +980,127 @@ export function RecipeDetail({
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Fullscreen "Alle Zutaten auf einen Blick" Overlay (No Scrolling Needed) */}
+      {showIngredientsOverview && (
+        <div
+          className="ingredients-overview-backdrop no-print"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Alle Zutaten auf einen Blick"
+        >
+          <div className="ingredients-overview-sheet">
+            <div className="ingredients-overview-header">
+              <div className="ingredients-overview-title-wrap">
+                <span className="ingredients-overview-kicker">
+                  Alle Zutaten · {checkedIngCount}/{recipe.ingredients.length} abgehakt
+                </span>
+                <h2 className="ingredients-overview-title">{recipe.title}</h2>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <button
+                  type="button"
+                  className={`btn-icon overview-cook-btn ${cookingMode ? 'active' : ''}`}
+                  onClick={onToggleCookingMode}
+                  aria-label="Kochen-Modus umschalten"
+                  title={cookingMode ? 'Kochen-Modus aktiv (Display an)' : 'Kochen-Modus aktivieren'}
+                >
+                  <Flame size={17} />
+                </button>
+                <button
+                  type="button"
+                  className="btn-icon"
+                  id="btn-close-ingredients-overview"
+                  onClick={() => setShowIngredientsOverview(false)}
+                  aria-label="Übersicht schließen"
+                >
+                  <X size={19} />
+                </button>
+              </div>
+            </div>
+
+            <div className="ingredients-overview-toolbar">
+              <div className="servings-stepper" aria-label="Portionen anpassen">
+                <button
+                  type="button"
+                  onClick={() => setActiveServings((s) => Math.max(1, s - 1))}
+                  aria-label="Eine Portion weniger"
+                >
+                  <Minus size={13} />
+                </button>
+                <span>{activeServings} Port.</span>
+                <button
+                  type="button"
+                  onClick={() => setActiveServings((s) => Math.min(40, s + 1))}
+                  aria-label="Eine Portion mehr"
+                >
+                  <Plus size={13} />
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <button
+                  type="button"
+                  className={`chip overview-tool-chip ${overviewColumns === 1 ? 'active' : ''}`}
+                  onClick={() => setOverviewColumns(1)}
+                  title="1 Spalte"
+                >
+                  <Rows3 size={13} />
+                  1 Sp.
+                </button>
+                <button
+                  type="button"
+                  className={`chip overview-tool-chip ${overviewColumns === 2 ? 'active' : ''}`}
+                  onClick={() => setOverviewColumns(2)}
+                  title="2 Spalten"
+                >
+                  <Columns2 size={13} />
+                  2 Sp.
+                </button>
+                <button
+                  type="button"
+                  className={`chip overview-tool-chip ${overviewCompact ? 'active-terracotta' : ''}`}
+                  onClick={() => setOverviewCompact((c) => !c)}
+                  title="Text noch kompakter darstellen"
+                >
+                  <ZoomOut size={13} />
+                  {overviewCompact ? 'Sehr kompakt' : 'Kompakt'}
+                </button>
+              </div>
+            </div>
+
+            <ul
+              className={`overview-ingredient-grid cols-${overviewColumns} ${
+                overviewCompact ? 'is-ultra-compact' : ''
+              }`}
+            >
+              {recipe.ingredients.map((ing) => {
+                const isChecked = !!checkedIngs[ing.id];
+                const scaledQty = scaleAmount(ing.amount, scaleFactor);
+                return (
+                  <li
+                    key={ing.id}
+                    className={`overview-ing-item ${isChecked ? 'checked' : ''}`}
+                    onClick={() => toggleIng(ing.id)}
+                  >
+                    <span className="overview-check" aria-hidden="true">
+                      {isChecked && <Check size={10} strokeWidth={3} />}
+                    </span>
+                    <span className="overview-qty">
+                      {[scaledQty, ing.unit].filter(Boolean).join(' ') || '·'}
+                    </span>
+                    <span className="overview-name">
+                      {ing.name}
+                      {ing.note && <span className="overview-note"> ({ing.note})</span>}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         </div>
       )}
